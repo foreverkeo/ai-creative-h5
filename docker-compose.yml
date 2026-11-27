@@ -1,0 +1,23 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: ai-creative-backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend/storage:/app/storage
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: ai-creative-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "18081:8081"   # 3D 工坊 H5 -> 反代 3d.foreverkeo.com 到这里
+      - "18082:8082"   # AI 音乐 H5 -> 反代 music.foreverkeo.com 到这里
