@@ -1,0 +1,36 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "AI 创作工坊 H5"
+    debug: bool = True
+
+    # Provider 开关：mock | tencent_hunyuan3d | minimax
+    model3d_provider: str = "mock"
+    music_provider: str = "mock"
+
+    # 腾讯云混元 3D API
+    tencent_secret_id: str = ""
+    tencent_secret_key: str = ""
+    tencent_region: str = "ap-guangzhou"
+    tencent_3d_endpoint: str = "ai3d.tencentcloudapi.com"
+    tencent_3d_version: str = "2025-05-13"
+
+    # MiniMax 音乐生成 API（国内直连）
+    minimax_api_key: str = ""
+    minimax_base_url: str = "https://api.minimax.cn/v1"
+    minimax_music_model: str = "music-2.5"
+
+    # 国内 LLM 灵感扩写（DeepSeek / 通义千问 / 智谱，OpenAI 兼容格式）
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_model: str = "deepseek-chat"
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+settings = Settings()

@@ -1,0 +1,164 @@
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.database import create_task, get_task, update_task
+from app.services.lyrics_prep import sanitize_lyrics
+from app.services.mock_generators import generate_mock_wav
+from app.services.providers.domestic_llm import expand_prompt_with_domestic_llm
+from app.services.providers.minimax_music import generate_with_minimax_music
+
+router = APIRouter(prefix="/api/v1/music", tags=["music"])
+
+STORAGE_ROOT = (Path(__file__).resolve().parents[2] / "storage").resolve()
+
+
+class MusicTaskRequest(BaseModel):
+    mode: Literal["simple", "custom"] = Field("simple", description="simple=灵感模式, custom=歌词定制模式")
+    prompt: str = Field("", description="灵感模式的一句话描述")
+    instrumental: bool = Field(False, description="是否生成纯器乐")
+    style_tags: str = Field("", description="定制模式的英文曲风标签")
+    lyrics: str = Field("", description="定制模式的分段歌词")
+    title: Optional[str] = Field(None, description="可选作品标题")
+
+
+def _try_transcode_mp3(wav_path: Path, mp3_path: Path) -> bool:
+    if not shutil.which("ffmpeg"):
+        return False
+    res = subprocess.run(
+        ["ffmpeg", "-y", "-i", str(wav_path), "-b:a", "192k", str(mp3_path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return res.returncode == 0 and mp3_path.exists()
+
+
+def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None:
+    """后台异步音乐生成流水线：支持 DeepSeek/Qwen 灵感扩写 + MiniMax 国内云端 API / Mock 模式"""
+    try:
+        update_task(task_id, status="preprocessing", progress=18, stage_label="正在润色曲风与清洗中文歌词标签...")
+
+        if req.mode == "simple":
+            final_style, final_lyrics = expand_prompt_with_domestic_llm(req.prompt, req.instrumental)
+        else:
+            final_style = req.style_tags.strip() or "pop, melodic"
+            if req.instrumental and "instrumental" not in final_style.lower():
+                final_style = f"{final_style}, instrumental"
+            final_lyrics = (
+                "[intro]\n(纯器乐演奏)\n[outro]"
+                if req.instrumental
+                else sanitize_lyrics(req.lyrics)
+            )
+
+        provider = settings.music_provider.lower()
+        output_dir = STORAGE_ROOT / "outputs" / task_id
+
+        if provider == "minimax":
+            def on_progress(pct: int, label: str) -> None:
+                status = "generating" if pct < 80 else "postprocessing"
+                update_task(task_id, status=status, progress=pct, stage_label=label)
+
+            audio_path, fmt = generate_with_minimax_music(
+                prompt=final_style,
+                lyrics=final_lyrics,
+                instrumental=req.instrumental,
+                output_dir=output_dir,
+                on_progress=on_progress,
+            )
+            rel_audio = f"outputs/{task_id}/{audio_path.name}"
+            preview_url = f"/api/v1/files/{rel_audio}"
+            lossless_url = preview_url
+            preview_format = fmt
+        else:
+            update_task(task_id, status="generating", progress=55, stage_label="AI 正在编曲与合成音频...")
+            time.sleep(1.8)
+
+            update_task(task_id, status="postprocessing", progress=85, stage_label="正在封装音频与准备波形流...")
+            wav_rel = f"outputs/{task_id}/song.wav"
+            wav_path = STORAGE_ROOT / wav_rel
+            generate_mock_wav(wav_path, style_tags=final_style)
+
+            mp3_rel = f"outputs/{task_id}/song.mp3"
+            mp3_path = STORAGE_ROOT / mp3_rel
+            has_mp3 = _try_transcode_mp3(wav_path, mp3_path)
+            time.sleep(0.6)
+
+            preview_url = f"/api/v1/files/{mp3_rel}" if has_mp3 else f"/api/v1/files/{wav_rel}"
+            lossless_url = f"/api/v1/files/{wav_rel}"
+            preview_format = "mp3" if has_mp3 else "wav"
+
+        update_task(
+            task_id,
+            status="succeeded",
+            progress=100,
+            stage_label="音乐生成完成",
+            result={
+                "title": title,
+                "preview_url": preview_url,
+                "lossless_url": lossless_url,
+                "preview_format": preview_format,
+                "style_tags": final_style,
+                "lyrics": final_lyrics,
+                "instrumental": req.instrumental,
+                "provider": provider,
+            },
+        )
+    except Exception as exc:
+        update_task(task_id, status="failed", stage_label="生成失败", error=str(exc))
+
+
+@router.post("/tasks", status_code=202)
+def create_music_task(payload: MusicTaskRequest, background_tasks: BackgroundTasks):
+    if payload.mode == "simple" and not payload.prompt.strip():
+        raise HTTPException(status_code=400, detail="灵感模式下请输入场景或曲风描述")
+    if payload.mode == "custom" and not payload.style_tags.strip():
+        raise HTTPException(status_code=400, detail="歌词定制模式下请至少填写曲风标签")
+    if payload.mode == "custom" and not payload.instrumental and not payload.lyrics.strip():
+        raise HTTPException(status_code=400, detail="非纯器乐模式下请输入歌词")
+
+    task_id = f"mus_{uuid.uuid4().hex[:10]}"
+    default_title = (
+        payload.prompt.strip()[:14]
+        if payload.mode == "simple"
+        else payload.style_tags.strip()[:18]
+    ) or "未命名音乐"
+    title = (payload.title or "").strip() or default_title
+
+    task = create_task(
+        task_id=task_id,
+        task_type="music",
+        input_payload={
+            "title": title,
+            "mode": payload.mode,
+            "prompt": payload.prompt,
+            "instrumental": payload.instrumental,
+            "style_tags": payload.style_tags,
+            "lyrics": payload.lyrics,
+            "provider": settings.music_provider,
+        },
+        stage_label="任务已提交，排队中...",
+    )
+
+    background_tasks.add_task(_run_music_pipeline, task_id, payload, title)
+
+    return {
+        "task_id": task["task_id"],
+        "status": task["status"],
+        "stage_label": task["stage_label"],
+    }
+
+
+@router.get("/tasks/{task_id}")
+def get_music_task(task_id: str):
+    task = get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return task

@@ -1,0 +1,116 @@
+import time
+import uuid
+from pathlib import Path
+from typing import Dict, Optional
+
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
+
+from app.core.config import settings
+from app.core.database import create_task, update_task
+from app.services.mock_generators import generate_mock_glb
+from app.services.providers.tencent_hunyuan3d import generate_with_tencent_hunyuan3d
+
+router = APIRouter(prefix="/api/v1/3d", tags=["3d"])
+
+STORAGE_ROOT = (Path(__file__).resolve().parents[2] / "storage").resolve()
+MAX_FILE_BYTES = 5 * 1024 * 1024  # 5MB 单张限制
+
+
+def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> None:
+    """后台异步 3D 生成流水线：根据 .env 自动切换 mock 或腾讯云混元 3D"""
+    try:
+        output_rel = f"outputs/{task_id}/model.glb"
+        output_path = STORAGE_ROOT / output_rel
+        provider = settings.model3d_provider.lower()
+
+        if provider == "tencent_hunyuan3d":
+            def on_progress(pct: int, label: str) -> None:
+                status = "preprocessing" if pct < 30 else ("generating" if pct < 90 else "postprocessing")
+                update_task(task_id, status=status, progress=pct, stage_label=label)
+
+            generate_with_tencent_hunyuan3d(
+                view_paths=view_paths,
+                output_glb_path=output_path,
+                on_progress=on_progress,
+            )
+        else:
+            update_task(task_id, status="preprocessing", progress=20, stage_label="图像去背与视角坐标系对齐中...")
+            time.sleep(1.2)
+
+            update_task(task_id, status="generating", progress=55, stage_label="正在重建 3D 网格几何体...")
+            time.sleep(1.8)
+
+            update_task(task_id, status="postprocessing", progress=85, stage_label="正在烘焙 PBR 材质并导出 .glb...")
+            generate_mock_glb(output_path, seed_text=f"{task_id}-{title}")
+            time.sleep(0.8)
+
+        update_task(
+            task_id,
+            status="succeeded",
+            progress=100,
+            stage_label="3D 模型生成完成",
+            result={
+                "glb_url": f"/api/v1/files/{output_rel}",
+                "views_used": list(view_paths.keys()),
+                "title": title,
+                "provider": provider,
+            },
+        )
+    except Exception as exc:
+        update_task(task_id, status="failed", stage_label="生成失败", error=str(exc))
+
+
+@router.post("/tasks", status_code=202)
+async def create_3d_task(
+    background_tasks: BackgroundTasks,
+    front: UploadFile = File(..., description="正面视图（必填）"),
+    left: UploadFile = File(..., description="左侧面视图（必填，观察者视角左侧）"),
+    back: UploadFile = File(..., description="背面视图（必填）"),
+    right: Optional[UploadFile] = File(None, description="右侧面视图（可选）"),
+    title: str = Form("未命名 3D 作品"),
+):
+    task_id = f"3d_{uuid.uuid4().hex[:10]}"
+    upload_dir = STORAGE_ROOT / "uploads" / task_id
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    uploads = [("front", front), ("left", left), ("back", back)]
+    if right is not None:
+        uploads.append(("right", right))
+
+    saved_views: dict[str, str] = {}
+    saved_paths: dict[str, Path] = {}
+    for view_key, file_obj in uploads:
+        content = await file_obj.read()
+        if not content:
+            raise HTTPException(status_code=400, detail=f"{view_key} 视图文件为空")
+        if len(content) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=400, detail=f"{view_key} 视图超过 5MB 限制，请压缩后重试")
+
+        ext = Path(file_obj.filename or f"{view_key}.png").suffix.lower() or ".png"
+        if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+            ext = ".png"
+        rel_path = f"uploads/{task_id}/{view_key}{ext}"
+        abs_path = STORAGE_ROOT / rel_path
+        abs_path.write_bytes(content)
+        saved_views[view_key] = f"/api/v1/files/{rel_path}"
+        saved_paths[view_key] = abs_path
+
+    clean_title = title.strip() or "未命名 3D 作品"
+    task = create_task(
+        task_id=task_id,
+        task_type="3d",
+        input_payload={
+            "title": clean_title,
+            "views": saved_views,
+            "provider": settings.model3d_provider,
+        },
+        stage_label="任务已提交，排队中...",
+    )
+
+    background_tasks.add_task(_run_3d_pipeline, task_id, saved_paths, clean_title)
+
+    return {
+        "task_id": task["task_id"],
+        "status": task["status"],
+        "stage_label": task["stage_label"],
+    }

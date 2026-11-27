@@ -1,0 +1,34 @@
+# Caddy 反向代理配置（自动申请并续签免费 HTTPS 证书）
+# 部署路径假设项目在 /opt/ai-creative-h5
+
+3d.foreverkeo.com {
+    encode gzip
+
+    # 后端异步 API 与文件分片下载转发给本机 FastAPI
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    # 独立 H5 应用 1：访问根路径直接展示 3d.html
+    handle {
+        root * /opt/ai-creative-h5/frontend/dist
+        try_files {path} /3d.html
+        file_server
+    }
+}
+
+music.foreverkeo.com {
+    encode gzip
+
+    # 后端异步 API 与音频 Range 206 流转发给本机 FastAPI
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+
+    # 独立 H5 应用 2：访问根路径直接展示 music.html
+    handle {
+        root * /opt/ai-creative-h5/frontend/dist
+        try_files {path} /music.html
+        file_server
+    }
+}
