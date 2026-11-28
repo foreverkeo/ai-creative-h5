@@ -13,6 +13,7 @@ from app.core.database import create_task, get_task, update_task
 from app.services.lyrics_prep import sanitize_lyrics
 from app.services.mock_generators import generate_mock_wav
 from app.services.providers.domestic_llm import expand_prompt_with_domestic_llm
+from app.services.providers.google_lyria import generate_with_google_lyria
 from app.services.providers.minimax_music import generate_with_minimax_music
 
 router = APIRouter(prefix="/api/v1/music", tags=["music"])
@@ -61,7 +62,27 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None
         provider = settings.music_provider.lower()
         output_dir = STORAGE_ROOT / "outputs" / task_id
 
-        if provider == "minimax":
+        if provider == "google_lyria":
+            def on_progress(pct: int, label: str) -> None:
+                status = "generating" if pct < 80 else "postprocessing"
+                update_task(task_id, status=status, progress=pct, stage_label=label)
+
+            audio_path, fmt, lyria_lyrics = generate_with_google_lyria(
+                mode=req.mode,
+                prompt=req.prompt,
+                style_tags=final_style,
+                lyrics=final_lyrics,
+                instrumental=req.instrumental,
+                output_dir=output_dir,
+                on_progress=on_progress,
+            )
+            rel_audio = f"outputs/{task_id}/{audio_path.name}"
+            preview_url = f"/api/v1/files/{rel_audio}"
+            lossless_url = preview_url
+            preview_format = fmt
+            if lyria_lyrics:
+                final_lyrics = lyria_lyrics
+        elif provider == "minimax":
             def on_progress(pct: int, label: str) -> None:
                 status = "generating" if pct < 80 else "postprocessing"
                 update_task(task_id, status=status, progress=pct, stage_label=label)

@@ -5,9 +5,17 @@ class Settings(BaseSettings):
     app_name: str = "AI 创作工坊 H5"
     debug: bool = True
 
-    # Provider 开关：mock | tencent_hunyuan3d | minimax
+    # Provider 开关：
+    # - model3d_provider: mock | tencent_hunyuan3d
+    # - music_provider:   mock | google_lyria | minimax
     model3d_provider: str = "mock"
     music_provider: str = "mock"
+
+    # Google AI Studio (Gemini / Lyria 3.5 Text-to-Song)
+    gemini_api_key: str = ""
+    gemini_music_model: str = "lyria-3.5"
+    gemini_api_base_url: str = "https://generativelanguage.googleapis.com"
+    gemini_api_revision: str = "2026-05-20"
 
     # 腾讯云混元 3D API
     tencent_secret_id: str = ""
