@@ -28,6 +28,10 @@ class MusicTaskRequest(BaseModel):
     style_tags: str = Field("", description="定制模式的英文曲风标签")
     lyrics: str = Field("", description="定制模式的分段歌词")
     title: Optional[str] = Field(None, description="可选作品标题")
+    model_variant: Optional[Literal["clip", "full"]] = Field(
+        None, description="clip=30秒快速片段 (lyria-3-clip-preview), full=完整歌曲 (lyria-3.5)"
+    )
+    audio_format: Literal["mp3", "wav"] = Field("mp3", description="音频输出格式：mp3 或 wav（仅完整歌曲支持 wav）")
 
 
 def _try_transcode_mp3(wav_path: Path, mp3_path: Path) -> bool:
@@ -43,29 +47,40 @@ def _try_transcode_mp3(wav_path: Path, mp3_path: Path) -> bool:
 
 
 def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None:
-    """后台异步音乐生成流水线：支持 DeepSeek/Qwen 灵感扩写 + MiniMax 国内云端 API / Mock 模式"""
+    """后台异步音乐生成流水线：支持 Google Lyria 3.5 / MiniMax / Mock 模式"""
     try:
-        update_task(task_id, status="preprocessing", progress=18, stage_label="正在润色曲风与清洗中文歌词标签...")
-
-        if req.mode == "simple":
-            final_style, final_lyrics = expand_prompt_with_domestic_llm(req.prompt, req.instrumental)
-        else:
-            final_style = req.style_tags.strip() or "pop, melodic"
-            if req.instrumental and "instrumental" not in final_style.lower():
-                final_style = f"{final_style}, instrumental"
-            final_lyrics = (
-                "[intro]\n(纯器乐演奏)\n[outro]"
-                if req.instrumental
-                else sanitize_lyrics(req.lyrics)
-            )
-
         provider = settings.music_provider.lower()
         output_dir = STORAGE_ROOT / "outputs" / task_id
+
+        if provider == "google_lyria" and req.mode == "simple":
+            # Lyria 3.5 原生内置多语种作词与曲式结构推理，直传用户自然语言效果更自然
+            update_task(task_id, status="preprocessing", progress=15, stage_label="准备提示词并连接 Google Lyria...")
+            final_style = req.prompt.strip()
+            final_lyrics = ""
+        else:
+            update_task(task_id, status="preprocessing", progress=18, stage_label="正在润色曲风与清洗中文歌词标签...")
+            if req.mode == "simple":
+                final_style, final_lyrics = expand_prompt_with_domestic_llm(req.prompt, req.instrumental)
+            else:
+                final_style = req.style_tags.strip() or "pop, melodic"
+                if req.instrumental and "instrumental" not in final_style.lower():
+                    final_style = f"{final_style}, instrumental"
+                final_lyrics = (
+                    "[intro]\n(纯器乐演奏)\n[outro]"
+                    if req.instrumental
+                    else sanitize_lyrics(req.lyrics)
+                )
 
         if provider == "google_lyria":
             def on_progress(pct: int, label: str) -> None:
                 status = "generating" if pct < 80 else "postprocessing"
                 update_task(task_id, status=status, progress=pct, stage_label=label)
+
+            model_override = None
+            if req.model_variant == "clip":
+                model_override = "lyria-3-clip-preview"
+            elif req.model_variant == "full":
+                model_override = "lyria-3.5"
 
             audio_path, fmt, lyria_lyrics = generate_with_google_lyria(
                 mode=req.mode,
@@ -74,6 +89,8 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None
                 lyrics=final_lyrics,
                 instrumental=req.instrumental,
                 output_dir=output_dir,
+                model_override=model_override,
+                audio_format=req.audio_format,
                 on_progress=on_progress,
             )
             rel_audio = f"outputs/{task_id}/{audio_path.name}"

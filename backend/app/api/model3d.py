@@ -63,9 +63,9 @@ def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> N
 @router.post("/tasks", status_code=202)
 async def create_3d_task(
     background_tasks: BackgroundTasks,
-    front: UploadFile = File(..., description="正面视图（必填）"),
-    left: UploadFile = File(..., description="左侧面视图（必填，观察者视角左侧）"),
-    back: UploadFile = File(..., description="背面视图（必填）"),
+    front: UploadFile = File(..., description="正面视图（必填，支持单图直接生 3D）"),
+    left: Optional[UploadFile] = File(None, description="左侧面视图（可选，观察者视角左侧）"),
+    back: Optional[UploadFile] = File(None, description="背面视图（可选）"),
     right: Optional[UploadFile] = File(None, description="右侧面视图（可选）"),
     title: str = Form("未命名 3D 作品"),
 ):
@@ -73,9 +73,10 @@ async def create_3d_task(
     upload_dir = STORAGE_ROOT / "uploads" / task_id
     upload_dir.mkdir(parents=True, exist_ok=True)
 
-    uploads = [("front", front), ("left", left), ("back", back)]
-    if right is not None:
-        uploads.append(("right", right))
+    uploads: list[tuple[str, UploadFile]] = [("front", front)]
+    for view_key, file_obj in (("left", left), ("back", back), ("right", right)):
+        if file_obj is not None:
+            uploads.append((view_key, file_obj))
 
     saved_views: dict[str, str] = {}
     saved_paths: dict[str, Path] = {}

@@ -22,6 +22,8 @@ const METATAG_BUTTONS = ['[Intro]', '[Verse]', '[Chorus]', '[Bridge]', '[Outro]'
 
 export default function MusicApp() {
   const [mode, setMode] = useState<'simple' | 'custom'>('simple');
+  const [modelVariant, setModelVariant] = useState<'clip' | 'full'>('clip');
+  const [audioFormat, setAudioFormat] = useState<'mp3' | 'wav'>('mp3');
   const [prompt, setPrompt] = useState('雨夜咖啡馆的慵懒爵士钢琴曲');
   const [instrumental, setInstrumental] = useState(false);
   const [styleTags, setStyleTags] = useState('lofi jazz, warm piano, chill');
@@ -53,7 +55,7 @@ export default function MusicApp() {
   const { task, error: pollError, isPolling } = useTaskPolling<MusicResult>({
     taskId: activeTaskId,
     endpointPrefix: '/api/v1/music/tasks',
-    intervalMs: 1500,
+    intervalMs: 2000,
     onSuccess: (completed) => {
       if (completed.result) {
         setCurrentTrack(completed.result);
@@ -79,6 +81,8 @@ export default function MusicApp() {
           instrumental,
           style_tags: styleTags,
           lyrics,
+          model_variant: modelVariant,
+          audio_format: modelVariant === 'full' ? audioFormat : 'mp3',
         }),
       });
       if (!res.ok) {
@@ -113,7 +117,7 @@ export default function MusicApp() {
             </div>
             <div>
               <h1 className="text-sm font-semibold">AI 音乐工坊</h1>
-              <p className="text-[11px] text-slate-400">独立 H5 应用 · 波形试听与母带下载</p>
+              <p className="text-[11px] text-slate-400">Lyria 3.5 驱动 · 波形试听与下载</p>
             </div>
           </div>
           <a
@@ -221,19 +225,79 @@ export default function MusicApp() {
               </>
             )}
 
-            {/* 纯器乐开关 */}
-            <label className="flex items-center justify-between pt-1 cursor-pointer">
-              <div>
-                <span className="text-xs font-medium text-slate-200">纯器乐（Instrumental）</span>
-                <p className="text-[10px] text-slate-500">开启后只生成伴奏，不含人声演唱</p>
+            {/* Lyria 3.5 模型时长与音频格式选择 */}
+            <div className="pt-2 border-t border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-300">生成版本</span>
+                <div className="inline-flex rounded-xl bg-slate-900 p-0.5 border border-slate-700 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelVariant('clip');
+                      setAudioFormat('mp3');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg transition-colors ${
+                      modelVariant === 'clip'
+                        ? 'bg-fuchsia-500 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    30秒快速试听
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModelVariant('full')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors ${
+                      modelVariant === 'full'
+                        ? 'bg-fuchsia-500 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    完整歌曲 (3.5)
+                  </button>
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={instrumental}
-                onChange={(e) => setInstrumental(e.target.checked)}
-                className="w-4 h-4 accent-fuchsia-500 rounded"
-              />
-            </label>
+
+              {modelVariant === 'full' && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-300">音频格式</span>
+                  <div className="inline-flex rounded-xl bg-slate-900 p-0.5 border border-slate-700 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setAudioFormat('mp3')}
+                      className={`px-2.5 py-1 rounded-lg ${
+                        audioFormat === 'mp3' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      MP3（轻量）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAudioFormat('wav')}
+                      className={`px-2.5 py-1 rounded-lg ${
+                        audioFormat === 'wav' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      WAV（无损）
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 纯器乐开关 */}
+              <label className="flex items-center justify-between pt-0.5 cursor-pointer">
+                <div>
+                  <span className="text-xs font-medium text-slate-200">纯器乐（Instrumental）</span>
+                  <p className="text-[10px] text-slate-500">开启后只生成伴奏，不含人声演唱</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={instrumental}
+                  onChange={(e) => setInstrumental(e.target.checked)}
+                  className="w-4 h-4 accent-fuchsia-500 rounded"
+                />
+              </label>
+            </div>
           </section>
 
           {(submitError || pollError) && (
@@ -275,7 +339,7 @@ export default function MusicApp() {
                   style={{ width: `${task.progress}%` }}
                 />
               </div>
-              <p className="text-[10px] text-slate-500">任务 ID：{task.task_id}（每 1.5 秒自动轮询）</p>
+              <p className="text-[10px] text-slate-500">任务 ID：{task.task_id}（每 2 秒自动轮询）</p>
             </div>
           )}
 
@@ -290,11 +354,13 @@ export default function MusicApp() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <a
                     href={currentTrack.lossless_url}
-                    download={`${currentTrack.title}.wav`}
+                    download={`${currentTrack.title}.${currentTrack.preview_format || 'mp3'}`}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fuchsia-500 text-white text-[10px] font-medium"
                   >
                     <Download className="w-3 h-3" />
-                    <span>无损 WAV</span>
+                    <span>
+                      {currentTrack.preview_format === 'wav' ? '下载无损 WAV' : '下载 MP3'}
+                    </span>
                   </a>
                 </div>
               </div>

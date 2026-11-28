@@ -27,10 +27,10 @@ const VIEW_SLOTS: {
   subtitle: string;
   required: boolean;
 }[] = [
-  { key: 'front', title: '正面 Front', subtitle: '物体正对镜头', required: true },
-  { key: 'left', title: '左侧面 Left', subtitle: '观察者视角左侧', required: true },
-  { key: 'back', title: '背面 Back', subtitle: '物体背对镜头', required: true },
-  { key: 'right', title: '右侧面 Right', subtitle: '可选 · 提升细节', required: false },
+  { key: 'front', title: '正面 Front', subtitle: '必填 · 支持单图直出 3D', required: true },
+  { key: 'left', title: '左侧面 Left', subtitle: '可选 · 观察者左侧', required: false },
+  { key: 'back', title: '背面 Back', subtitle: '可选 · 提升背面细节', required: false },
+  { key: 'right', title: '右侧面 Right', subtitle: '可选 · 提升侧面细节', required: false },
 ];
 
 export default function Model3DApp() {
@@ -61,7 +61,7 @@ export default function Model3DApp() {
   const { task, error: pollError, isPolling } = useTaskPolling<Model3DResult>({
     taskId: activeTaskId,
     endpointPrefix: '/api/v1/tasks',
-    intervalMs: 1500,
+    intervalMs: 2000,
     onSuccess: (completed) => {
       if (completed.result?.glb_url) {
         setPreviewModel({
@@ -111,11 +111,11 @@ export default function Model3DApp() {
     if (!title.trim()) setTitle('测试水晶摆件');
   };
 
-  const canSubmit = Boolean(views.front && views.left && views.back) && !submitting && !isPolling;
+  const canSubmit = Boolean(views.front) && !submitting && !isPolling;
 
   const handleSubmit = async () => {
-    if (!views.front || !views.left || !views.back) {
-      setUploadError('请至少上传正面、左侧面、背面 3 张视图');
+    if (!views.front) {
+      setUploadError('请至少上传 1 张正面视图（Front）');
       return;
     }
     setUploadError(null);
@@ -123,8 +123,8 @@ export default function Model3DApp() {
     try {
       const form = new FormData();
       form.append('front', views.front.file);
-      form.append('left', views.left.file);
-      form.append('back', views.back.file);
+      if (views.left) form.append('left', views.left.file);
+      if (views.back) form.append('back', views.back.file);
       if (views.right) form.append('right', views.right.file);
       form.append('title', title.trim() || '未命名 3D 作品');
 

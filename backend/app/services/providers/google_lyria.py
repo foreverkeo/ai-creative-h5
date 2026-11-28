@@ -40,7 +40,6 @@ def _extract_audio_and_text(payload: Any) -> Tuple[Optional[str], str, list[str]
             texts.append(node["text"].strip())
             return
 
-        # 兼容 inline_data / inlineData 格式
         inline = node.get("inline_data") or node.get("inlineData")
         if isinstance(inline, dict):
             mt = str(inline.get("mime_type") or inline.get("mimeType") or "")
@@ -66,22 +65,25 @@ def generate_with_google_lyria(
     lyrics: str,
     instrumental: bool,
     output_dir: Path,
+    model_override: Optional[str] = None,
+    audio_format: str = "mp3",
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Tuple[Path, str, str]:
     """
     调用 Google AI Studio (Gemini API) Lyria 3.5 / Lyria 3 Clip Text-to-Song 接口：
     POST https://generativelanguage.googleapis.com/v1beta/interactions
-    返回：(本地音频路径, 格式 'mp3' | 'wav', 模型生成/使用的歌词文本)
+    支持 model_override（lyria-3-clip-preview / lyria-3.5）和 WAV 无损输出。
     """
     if not settings.gemini_api_key:
         raise RuntimeError(
             "未配置 Google AI Studio 密钥，请在 backend/.env 中填写 GEMINI_API_KEY"
         )
 
+    model_id = (model_override or settings.gemini_music_model).strip() or "lyria-3.5"
     if on_progress:
-        on_progress(35, f"正在调用 Google AI Studio ({settings.gemini_music_model}) 创作歌曲...")
+        on_progress(35, f"正在调用 Google AI Studio ({model_id}) 创作歌曲...")
 
-    # 按 Google Lyria 3.5 最佳实践构造输入：将风格指令与歌词清晰分段
+    # 按 Google Lyria 3.5 最佳实践构造输入：灵感模式直传自然语言，定制模式将风格与歌词清晰分离
     if mode == "simple":
         base_prompt = prompt.strip() or "一首温暖治愈的轻流行歌曲"
         if instrumental:
@@ -101,10 +103,13 @@ def generate_with_google_lyria(
         "x-goog-api-key": settings.gemini_api_key,
         "Api-Revision": settings.gemini_api_revision,
     }
-    body = {
-        "model": settings.gemini_music_model,
+    body: dict[str, Any] = {
+        "model": model_id,
         "input": full_input,
     }
+    # 官方文档：lyria-3.5 支持通过 response_format 请求无损 WAV
+    if audio_format == "wav" and model_id == "lyria-3.5":
+        body["response_format"] = {"mime_type": "audio/wav"}
 
     with httpx.Client(timeout=240.0) as client:
         resp = client.post(url, headers=headers, json=body)
@@ -114,6 +119,8 @@ def generate_with_google_lyria(
                 err_msg = err_json.get("error", {}).get("message") or str(err_json)
             except Exception:
                 err_msg = resp.text[:400]
+            if "safety" in err_msg.lower() or "blocked" in err_msg.lower():
+                raise RuntimeError("提示词或歌词触发了 Google 安全过滤，请调整措辞（避免真实艺人姓名或敏感词）后重试")
             raise RuntimeError(f"Google Lyria 接口报错 (HTTP {resp.status_code}): {err_msg}")
 
         data = resp.json()
@@ -123,7 +130,7 @@ def generate_with_google_lyria(
 
     audio_b64, mime_type, text_blocks = _extract_audio_and_text(data)
     if not audio_b64:
-        raise RuntimeError(f"Google Lyria 未返回音频块，请检查模型权限或提示词是否触发安全过滤：{str(data)[:300]}")
+        raise RuntimeError("Google Lyria 未返回音频内容（可能触发安全过滤），请调整提示词后重试")
 
     ext = "wav" if "wav" in mime_type.lower() else "mp3"
     output_dir.mkdir(parents=True, exist_ok=True)

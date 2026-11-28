@@ -97,22 +97,29 @@ def generate_with_tencent_hunyuan3d(
                 }
             )
 
-    submit_payload = {
+    submit_payload: dict = {
         "ImageBase64": front_b64,
-        "MultiViewImages": multi_views,
         "EnablePBR": True,
     }
+    if multi_views:
+        submit_payload["MultiViewImages"] = multi_views
+
+    # 腾讯云 TC3 POST 请求体硬上限为 10MB，提前给出可读提示
+    encoded_size = len(json.dumps(submit_payload, separators=(",", ":")).encode("utf-8"))
+    if encoded_size > int(9.5 * 1024 * 1024):
+        raise RuntimeError("多视图总大小超过腾讯云 10MB 接口限制，请减少视图数量或压缩图片后重试")
+
     submit_resp = _call_tencent_api("SubmitHunyuanTo3DProJob", submit_payload)
     job_id = submit_resp.get("JobId")
     if not job_id:
         raise RuntimeError(f"腾讯云未返回 JobId：{submit_resp}")
 
     if on_progress:
-        on_progress(35, f"混元 3D 已受理任务 ({job_id[:8]}...)，正在生成几何与贴图...")
+        on_progress(30, f"混元 3D 已受理任务 ({job_id[:8]}...)，正在生成几何与贴图...")
 
-    # 轮询查询任务状态（最长约 3 分钟）
+    # 轮询查询任务状态（放宽至 6 分钟：120 × 3s，充分覆盖多视角 Pro 耗时）
     glb_remote_url: Optional[str] = None
-    for attempt in range(60):
+    for attempt in range(120):
         time.sleep(3.0)
         query_resp = _call_tencent_api("QueryHunyuanTo3DProJob", {"JobId": job_id})
         status = str(query_resp.get("Status", "")).upper()
@@ -134,7 +141,7 @@ def generate_with_tencent_hunyuan3d(
             )
 
         if on_progress:
-            pct = min(85, 35 + attempt * 2)
+            pct = min(88, 30 + attempt)
             on_progress(pct, f"腾讯云混元 3D 正在云端渲染 ({status or 'RUN'})...")
 
     if not glb_remote_url:
