@@ -58,11 +58,16 @@ def _tc3_headers(action: str, payload: dict) -> tuple[dict[str, str], str]:
     return headers, payload_str
 
 
-def _call_tencent_api(action: str, payload: dict) -> dict:
+def _call_tencent_api(
+    action: str,
+    payload: dict,
+    client: Optional[httpx.Client] = None,
+) -> dict:
     headers, payload_str = _tc3_headers(action, payload)
     url = f"https://{settings.tencent_3d_endpoint}/"
-    with httpx.Client(timeout=60.0) as client:
-        resp = client.post(url, headers=headers, content=payload_str.encode("utf-8"))
+
+    def _do_post(c: httpx.Client) -> dict:
+        resp = c.post(url, headers=headers, content=payload_str.encode("utf-8"))
         resp.raise_for_status()
         body = resp.json().get("Response", {})
         if "Error" in body:
@@ -70,90 +75,115 @@ def _call_tencent_api(action: str, payload: dict) -> dict:
             raise RuntimeError(f"腾讯云混元 3D 接口报错 ({err.get('Code')}): {err.get('Message')}")
         return body
 
+    if client is not None:
+        return _do_post(client)
+    with httpx.Client(timeout=60.0) as local_client:
+        return _do_post(local_client)
+
 
 def generate_with_tencent_hunyuan3d(
     view_paths: Dict[str, Path],
     output_glb_path: Path,
+    quality: str = "fast",
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Path:
     """
-    调用腾讯云混元生 3D Pro 多视角异步接口：
-    1. SubmitHunyuanTo3DProJob 提交正/左/背/(右)视图 Base64
-    2. 轮询 QueryHunyuanTo3DProJob 直到状态为 DONE
-    3. 下载 .glb 到本地存储，避免前端跨域白屏
+    调用腾讯云混元生 3D 异步接口：
+    - quality == "fast"：极速版（SubmitHunyuanTo3DRapidJob，单图 + ResultFormat=GLB + 关闭 PBR，耗时约几十秒）
+    - quality == "pro" ：高精版（SubmitHunyuanTo3DProJob，支持多视图 + PBR 材质烘焙，耗时约 2~4 分钟）
+    复用 httpx.Client 连接池轮询，并流式下载 .glb 到本地存储。
     """
+    is_pro = quality == "pro"
+    mode_label = "高精 Pro" if is_pro else "极速 Rapid"
+    submit_action = "SubmitHunyuanTo3DProJob" if is_pro else "SubmitHunyuanTo3DRapidJob"
+    query_action = "QueryHunyuanTo3DProJob" if is_pro else "QueryHunyuanTo3DRapidJob"
+    poll_interval = 3.0 if is_pro else 2.0
+
     if on_progress:
-        on_progress(18, "正在上传多视图至腾讯云混元 3D...")
+        on_progress(18, f"正在上传视图至腾讯云混元 3D ({mode_label})...")
 
     front_b64 = base64.b64encode(view_paths["front"].read_bytes()).decode("ascii")
-    multi_views = []
-    # 腾讯云混元 3D 多视角参数约定：主图放 ImageBase64，其余视角放 MultiViewImages
-    for view_key in ("left", "back", "right"):
-        if view_key in view_paths:
-            multi_views.append(
-                {
-                    "ViewType": view_key,
-                    "ViewImageBase64": base64.b64encode(view_paths[view_key].read_bytes()).decode("ascii"),
-                }
-            )
 
-    submit_payload: dict = {
-        "ImageBase64": front_b64,
-        "EnablePBR": True,
-    }
-    if multi_views:
-        submit_payload["MultiViewImages"] = multi_views
+    if is_pro:
+        multi_views = []
+        # 腾讯云混元 3D Pro 多视角参数约定：主图放 ImageBase64，其余视角放 MultiViewImages
+        for view_key in ("left", "back", "right"):
+            if view_key in view_paths:
+                multi_views.append(
+                    {
+                        "ViewType": view_key,
+                        "ViewImageBase64": base64.b64encode(view_paths[view_key].read_bytes()).decode("ascii"),
+                    }
+                )
+        submit_payload: dict = {
+            "ImageBase64": front_b64,
+            "EnablePBR": True,
+        }
+        if multi_views:
+            submit_payload["MultiViewImages"] = multi_views
+    else:
+        # 极速版接口仅接收单张正面图，关闭 PBR 并直接输出 GLB 以追求最快速度
+        submit_payload = {
+            "ImageBase64": front_b64,
+            "ResultFormat": "GLB",
+            "EnablePBR": False,
+        }
 
     # 腾讯云 TC3 POST 请求体硬上限为 10MB，提前给出可读提示
     encoded_size = len(json.dumps(submit_payload, separators=(",", ":")).encode("utf-8"))
     if encoded_size > int(9.5 * 1024 * 1024):
-        raise RuntimeError("多视图总大小超过腾讯云 10MB 接口限制，请减少视图数量或压缩图片后重试")
+        raise RuntimeError("视图总大小超过腾讯云 10MB 接口限制，请减少视图数量或压缩图片后重试")
 
-    submit_resp = _call_tencent_api("SubmitHunyuanTo3DProJob", submit_payload)
-    job_id = submit_resp.get("JobId")
-    if not job_id:
-        raise RuntimeError(f"腾讯云未返回 JobId：{submit_resp}")
-
-    if on_progress:
-        on_progress(30, f"混元 3D 已受理任务 ({job_id[:8]}...)，正在生成几何与贴图...")
-
-    # 轮询查询任务状态（放宽至 6 分钟：120 × 3s，充分覆盖多视角 Pro 耗时）
     glb_remote_url: Optional[str] = None
-    for attempt in range(120):
-        time.sleep(3.0)
-        query_resp = _call_tencent_api("QueryHunyuanTo3DProJob", {"JobId": job_id})
-        status = str(query_resp.get("Status", "")).upper()
-
-        if status == "DONE":
-            for item in query_resp.get("ResultFile3Ds", []):
-                file_type = str(item.get("Type", "")).upper()
-                url = item.get("Url") or ""
-                if file_type == "GLB" or url.lower().endswith(".glb"):
-                    glb_remote_url = url
-                    break
-            if not glb_remote_url and query_resp.get("ResultFile3Ds"):
-                glb_remote_url = query_resp["ResultFile3Ds"][0].get("Url")
-            break
-
-        if status in {"FAIL", "FAILED"}:
-            raise RuntimeError(
-                f"混元 3D 生成失败：{query_resp.get('ErrorMessage') or query_resp.get('ErrorCode') or '未知原因'}"
-            )
+    with httpx.Client(timeout=60.0) as api_client:
+        submit_resp = _call_tencent_api(submit_action, submit_payload, client=api_client)
+        job_id = submit_resp.get("JobId")
+        if not job_id:
+            raise RuntimeError(f"腾讯云未返回 JobId：{submit_resp}")
 
         if on_progress:
-            pct = min(88, 30 + attempt)
-            on_progress(pct, f"腾讯云混元 3D 正在云端渲染 ({status or 'RUN'})...")
+            on_progress(30, f"混元 3D ({mode_label}) 已受理 ({job_id[:8]}...)，正在云端生成...")
+
+        # 轮询查询任务状态（复用长连接，避免重复 DNS+TLS 握手）
+        for attempt in range(120):
+            time.sleep(poll_interval)
+            query_resp = _call_tencent_api(query_action, {"JobId": job_id}, client=api_client)
+            status = str(query_resp.get("Status", "")).upper()
+
+            if status == "DONE":
+                for item in query_resp.get("ResultFile3Ds", []):
+                    file_type = str(item.get("Type", "")).upper()
+                    url = item.get("Url") or ""
+                    if file_type == "GLB" or url.lower().endswith(".glb"):
+                        glb_remote_url = url
+                        break
+                if not glb_remote_url and query_resp.get("ResultFile3Ds"):
+                    glb_remote_url = query_resp["ResultFile3Ds"][0].get("Url")
+                break
+
+            if status in {"FAIL", "FAILED"}:
+                raise RuntimeError(
+                    f"混元 3D 生成失败：{query_resp.get('ErrorMessage') or query_resp.get('ErrorCode') or '未知原因'}"
+                )
+
+            if on_progress:
+                step = 1 if is_pro else 2
+                pct = min(88, 30 + attempt * step)
+                on_progress(pct, f"腾讯云混元 3D ({mode_label}) 正在云端渲染 ({status or 'RUN'})...")
 
     if not glb_remote_url:
         raise RuntimeError("混元 3D 任务超时或未返回 .glb 下载链接")
 
     if on_progress:
-        on_progress(92, "正在将 .glb 模型拉取到本地服务...")
+        on_progress(90, "正在将 .glb 模型拉取到本地服务...")
 
     output_glb_path.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(timeout=120.0, follow_redirects=True) as client:
-        dl = client.get(glb_remote_url)
-        dl.raise_for_status()
-        output_glb_path.write_bytes(dl.content)
+    with httpx.Client(timeout=180.0, follow_redirects=True) as dl_client:
+        with dl_client.stream("GET", glb_remote_url) as dl:
+            dl.raise_for_status()
+            with open(output_glb_path, "wb") as f:
+                for chunk in dl.iter_bytes(chunk_size=131072):
+                    if chunk:
+                        f.write(chunk)
 
     return output_glb_path

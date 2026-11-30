@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Uploa
 
 from app.core.config import settings
 from app.core.database import create_task, update_task
+from app.services.glb_compress import compress_glb_file
 from app.services.mock_generators import generate_mock_glb
 from app.services.providers.tencent_hunyuan3d import generate_with_tencent_hunyuan3d
 from app.services.providers.tencent_tokenhub_3d import generate_with_tencent_tokenhub
@@ -17,12 +18,13 @@ STORAGE_ROOT = (Path(__file__).resolve().parents[2] / "storage").resolve()
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5MB 单张限制
 
 
-def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> None:
+def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str, quality: str) -> None:
     """后台异步 3D 生成流水线：根据 .env 自动切换 mock / tencent_tokenhub / tencent_hunyuan3d"""
     try:
         output_rel = f"outputs/{task_id}/model.glb"
         output_path = STORAGE_ROOT / output_rel
         provider = settings.model3d_provider.lower()
+        norm_quality = "pro" if quality == "pro" else "fast"
 
         if provider == "tencent_tokenhub":
             def on_progress(pct: int, label: str) -> None:
@@ -32,6 +34,7 @@ def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> N
             generate_with_tencent_tokenhub(
                 view_paths=view_paths,
                 output_glb_path=output_path,
+                quality=norm_quality,
                 on_progress=on_progress,
             )
         elif provider == "tencent_hunyuan3d":
@@ -42,6 +45,7 @@ def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> N
             generate_with_tencent_hunyuan3d(
                 view_paths=view_paths,
                 output_glb_path=output_path,
+                quality=norm_quality,
                 on_progress=on_progress,
             )
         else:
@@ -55,16 +59,32 @@ def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> N
             generate_mock_glb(output_path, seed_text=f"{task_id}-{title}")
             time.sleep(0.8)
 
+        # 自动压缩 .glb 内嵌贴图，显著降低 H5 下载与渲染耗时
+        update_task(task_id, status="postprocessing", progress=95, stage_label="正在压缩优化 .glb 模型体积...")
+        orig_bytes, final_bytes = compress_glb_file(
+            output_path,
+            max_texture_size=1536 if norm_quality == "pro" else 1024,
+            jpeg_quality=86 if norm_quality == "pro" else 82,
+        )
+
+        views_used = list(view_paths.keys()) if norm_quality == "pro" else ["front"]
+        mode_text = "高精模式" if norm_quality == "pro" else "极速模式"
+        size_mb = final_bytes / (1024 * 1024)
+        stage_done = f"3D 模型生成完成 ({mode_text} · {size_mb:.1f} MB)"
+
         update_task(
             task_id,
             status="succeeded",
             progress=100,
-            stage_label="3D 模型生成完成",
+            stage_label=stage_done,
             result={
                 "glb_url": f"/api/v1/files/{output_rel}",
-                "views_used": list(view_paths.keys()),
+                "views_used": views_used,
                 "title": title,
                 "provider": provider,
+                "quality": norm_quality,
+                "file_size_bytes": final_bytes,
+                "original_size_bytes": orig_bytes,
             },
         )
     except Exception as exc:
@@ -79,7 +99,9 @@ async def create_3d_task(
     back: Optional[UploadFile] = File(None, description="背面视图（可选）"),
     right: Optional[UploadFile] = File(None, description="右侧面视图（可选）"),
     title: str = Form("未命名 3D 作品"),
+    quality: str = Form("fast", description="生成模式：fast(极速) | pro(高精多视图+PBR)"),
 ):
+    norm_quality = "pro" if quality.strip().lower() == "pro" else "fast"
     task_id = f"3d_{uuid.uuid4().hex[:10]}"
     upload_dir = STORAGE_ROOT / "uploads" / task_id
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -115,14 +137,16 @@ async def create_3d_task(
             "title": clean_title,
             "views": saved_views,
             "provider": settings.model3d_provider,
+            "quality": norm_quality,
         },
         stage_label="任务已提交，排队中...",
     )
 
-    background_tasks.add_task(_run_3d_pipeline, task_id, saved_paths, clean_title)
+    background_tasks.add_task(_run_3d_pipeline, task_id, saved_paths, clean_title, norm_quality)
 
     return {
         "task_id": task["task_id"],
         "status": task["status"],
         "stage_label": task["stage_label"],
+        "quality": norm_quality,
     }

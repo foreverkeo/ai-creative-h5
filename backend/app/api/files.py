@@ -32,7 +32,7 @@ def _iter_file(path: Path, start: int, length: int, chunk_size: int = 65536) -> 
             yield data
 
 
-@router.get("/{subpath:path}")
+@router.api_route("/{subpath:path}", methods=["GET", "HEAD"])
 def serve_file(subpath: str, request: Request):
     """
     本地文件服务：

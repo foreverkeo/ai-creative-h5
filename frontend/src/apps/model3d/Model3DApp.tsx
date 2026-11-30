@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
   Download,
+  Gem,
   History,
   Info,
   Loader2,
@@ -10,13 +11,14 @@ import {
   Upload,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   compressImageFor3D,
   createSampleViewImage,
   type CompressedImage,
 } from '../../shared/imageCompress';
-import type { Model3DResult, TaskRecord } from '../../shared/types';
+import type { Model3DQuality, Model3DResult, TaskRecord } from '../../shared/types';
 import { useTaskPolling } from '../../shared/useTaskPolling';
 
 type ViewKey = 'front' | 'left' | 'back' | 'right';
@@ -35,13 +37,58 @@ const VIEW_SLOTS: {
 
 export default function Model3DApp() {
   const [title, setTitle] = useState('');
+  const [quality, setQuality] = useState<Model3DQuality>('fast');
   const [views, setViews] = useState<Partial<Record<ViewKey, CompressedImage>>>({});
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [previewModel, setPreviewModel] = useState<{ url: string; title: string } | null>(null);
+  const [previewModel, setPreviewModel] = useState<{
+    url: string;
+    title: string;
+    quality?: Model3DQuality;
+    sizeBytes?: number;
+  } | null>(null);
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerProgress, setViewerProgress] = useState(0);
+  const [viewerError, setViewerError] = useState<string | null>(null);
+  const viewerRef = useRef<HTMLElement | null>(null);
   const [history, setHistory] = useState<TaskRecord<Model3DResult>[]>([]);
+
+  useEffect(() => {
+    if (!previewModel?.url) return;
+    setViewerLoading(true);
+    setViewerProgress(0);
+    setViewerError(null);
+
+    const el = viewerRef.current;
+    if (!el) return;
+
+    const handleProgress = (e: Event) => {
+      const detail = (e as CustomEvent<{ totalProgress?: number }>).detail;
+      if (typeof detail?.totalProgress === 'number') {
+        setViewerProgress(Math.round(detail.totalProgress * 100));
+      }
+    };
+    const handleLoad = () => {
+      setViewerProgress(100);
+      setViewerLoading(false);
+      setViewerError(null);
+    };
+    const handleError = () => {
+      setViewerLoading(false);
+      setViewerError('3D 模型加载失败（网络超时或模型过大导致移动端 WebGL 内存不足），可点击右上角直接下载 .glb');
+    };
+
+    el.addEventListener('progress', handleProgress);
+    el.addEventListener('load', handleLoad);
+    el.addEventListener('error', handleError);
+    return () => {
+      el.removeEventListener('progress', handleProgress);
+      el.removeEventListener('load', handleLoad);
+      el.removeEventListener('error', handleError);
+    };
+  }, [previewModel?.url]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -67,6 +114,8 @@ export default function Model3DApp() {
         setPreviewModel({
           url: completed.result.glb_url,
           title: completed.result.title || '3D 生成作品',
+          quality: completed.result.quality,
+          sizeBytes: completed.result.file_size_bytes,
         });
       }
       loadHistory();
@@ -123,10 +172,13 @@ export default function Model3DApp() {
     try {
       const form = new FormData();
       form.append('front', views.front.file);
-      if (views.left) form.append('left', views.left.file);
-      if (views.back) form.append('back', views.back.file);
-      if (views.right) form.append('right', views.right.file);
+      if (quality === 'pro') {
+        if (views.left) form.append('left', views.left.file);
+        if (views.back) form.append('back', views.back.file);
+        if (views.right) form.append('right', views.right.file);
+      }
       form.append('title', title.trim() || '未命名 3D 作品');
+      form.append('quality', quality);
 
       const res = await fetch('/api/v1/3d/tasks', { method: 'POST', body: form });
       if (!res.ok) {
@@ -165,12 +217,67 @@ export default function Model3DApp() {
         </header>
 
         <main className="flex-1 px-4 py-4 pb-10 space-y-4">
+          {/* 生成模式切换：极速 / 高精 */}
+          <div className="rounded-2xl bg-slate-800/60 border border-slate-700/80 p-1.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={submitting || isPolling}
+              onClick={() => setQuality('fast')}
+              className={`rounded-xl px-3 py-2 text-left transition-all ${
+                quality === 'fast'
+                  ? 'bg-gradient-to-r from-indigo-500/90 to-cyan-500/90 text-white shadow-md shadow-indigo-500/20'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Zap className="w-3.5 h-3.5" />
+                <span>极速模式</span>
+              </div>
+              <p
+                className={`text-[10px] mt-0.5 ${
+                  quality === 'fast' ? 'text-indigo-50/90' : 'text-slate-400'
+                }`}
+              >
+                单图快速出模 · 约 30~60 秒
+              </p>
+            </button>
+            <button
+              type="button"
+              disabled={submitting || isPolling}
+              onClick={() => setQuality('pro')}
+              className={`rounded-xl px-3 py-2 text-left transition-all ${
+                quality === 'pro'
+                  ? 'bg-gradient-to-r from-violet-500/90 to-fuchsia-500/90 text-white shadow-md shadow-violet-500/20'
+                  : 'text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <Gem className="w-3.5 h-3.5" />
+                <span>高精模式</span>
+              </div>
+              <p
+                className={`text-[10px] mt-0.5 ${
+                  quality === 'pro' ? 'text-violet-50/90' : 'text-slate-400'
+                }`}
+              >
+                多视图 + PBR 材质 · 约 2~4 分钟
+              </p>
+            </button>
+          </div>
+
           {/* 光照与比例一致性提示 */}
           <div className="rounded-xl bg-indigo-500/10 border border-indigo-500/25 px-3 py-2.5 flex items-start gap-2">
             <Info className="w-4 h-4 text-indigo-300 shrink-0 mt-0.5" />
             <p className="text-[11px] text-indigo-100/90 leading-relaxed">
-              请保持三视图中<strong>物体比例一致、无强烈局部阴影</strong>；上传时会自动压缩至
-              1024px 以内（单张 ≤ 5MB）。
+              {quality === 'fast' ? (
+                <>
+                  <strong>极速模式</strong>仅使用正面图即可快速生成并自动压缩 .glb 体积；如需三视图精细建模与 PBR 材质，请切换至<strong>高精模式</strong>。
+                </>
+              ) : (
+                <>
+                  <strong>高精模式</strong>支持多视图与 PBR 材质，请保持视图中<strong>物体比例一致、无强烈局部阴影</strong>；生成后自动压缩 .glb 贴图体积。
+                </>
+              )}
             </p>
           </div>
 
@@ -197,14 +304,15 @@ export default function Model3DApp() {
           <div className="grid grid-cols-2 gap-3">
             {VIEW_SLOTS.map((slot) => {
               const item = views[slot.key];
+              const isInactiveInFast = quality === 'fast' && slot.key !== 'front';
               return (
                 <div
                   key={slot.key}
-                  className={`relative aspect-square rounded-2xl overflow-hidden border-2 transition-colors ${
+                  className={`relative aspect-square rounded-2xl overflow-hidden border-2 transition-all ${
                     item
                       ? 'border-indigo-500/60 bg-slate-800'
                       : 'border-dashed border-slate-700 bg-slate-800/40'
-                  }`}
+                  } ${isInactiveInFast ? 'opacity-45' : ''}`}
                 >
                   {item ? (
                     <>
@@ -273,7 +381,7 @@ export default function Model3DApp() {
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                <span>开始生成 3D 模型</span>
+                <span>{quality === 'fast' ? '极速生成 3D 模型' : '高精生成 3D 模型'}</span>
               </>
             )}
           </button>
@@ -300,7 +408,19 @@ export default function Model3DApp() {
             <section className="rounded-2xl bg-slate-800/60 border border-indigo-500/30 overflow-hidden">
               <div className="px-3.5 py-2.5 border-b border-slate-700/80 flex items-center justify-between">
                 <div>
-                  <h2 className="text-xs font-semibold text-white">{previewModel.title}</h2>
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-xs font-semibold text-white">{previewModel.title}</h2>
+                    {previewModel.quality && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300">
+                        {previewModel.quality === 'pro' ? '高精' : '极速'}
+                      </span>
+                    )}
+                    {previewModel.sizeBytes ? (
+                      <span className="text-[10px] text-slate-400">
+                        {(previewModel.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="text-[10px] text-slate-400">单指拖拽旋转 · 双指捏合缩放</p>
                 </div>
                 <a
@@ -312,8 +432,9 @@ export default function Model3DApp() {
                   <span>下载 .glb</span>
                 </a>
               </div>
-              <div className="h-72 w-full bg-gradient-to-b from-slate-800 to-slate-950">
+              <div className="relative h-72 w-full bg-gradient-to-b from-slate-800 to-slate-950">
                 <model-viewer
+                  ref={viewerRef}
                   src={previewModel.url}
                   alt={previewModel.title}
                   auto-rotate
@@ -323,6 +444,19 @@ export default function Model3DApp() {
                   touch-action="pan-y"
                   style={{ width: '100%', height: '100%' }}
                 />
+                {viewerLoading && !viewerError && (
+                  <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none px-6 text-center">
+                    <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+                    <p className="text-xs text-slate-200">
+                      正在下载并渲染 3D 模型{viewerProgress > 0 ? ` (${viewerProgress}%)` : '...'}
+                    </p>
+                  </div>
+                )}
+                {viewerError && (
+                  <div className="absolute inset-0 bg-slate-950/85 flex flex-col items-center justify-center gap-2 px-5 text-center">
+                    <p className="text-xs text-rose-300 leading-relaxed">{viewerError}</p>
+                  </div>
+                )}
               </div>
             </section>
           )}
@@ -362,7 +496,12 @@ export default function Model3DApp() {
                       disabled={item.status !== 'succeeded' || !item.result?.glb_url}
                       onClick={() =>
                         item.result?.glb_url &&
-                        setPreviewModel({ url: item.result.glb_url, title: titleText })
+                        setPreviewModel({
+                          url: item.result.glb_url,
+                          title: titleText,
+                          quality: item.result.quality,
+                          sizeBytes: item.result.file_size_bytes,
+                        })
                       }
                       className="w-full text-left rounded-xl bg-slate-800/50 border border-slate-800 px-3 py-2.5 flex items-center justify-between hover:border-indigo-500/40 disabled:opacity-50"
                     >

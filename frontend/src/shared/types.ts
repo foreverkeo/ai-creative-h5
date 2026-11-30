@@ -8,10 +8,15 @@ export type TaskStatus =
   | 'succeeded'
   | 'failed';
 
+export type Model3DQuality = 'fast' | 'pro';
+
 export interface Model3DResult {
   glb_url: string;
   views_used: string[];
   title: string;
+  quality?: Model3DQuality;
+  file_size_bytes?: number;
+  original_size_bytes?: number;
 }
 
 export interface MusicResult {

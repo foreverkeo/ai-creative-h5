@@ -44,19 +44,21 @@ def _extract_glb_url(payload: Any) -> Optional[str]:
 def generate_with_tencent_tokenhub(
     view_paths: Dict[str, Path],
     output_glb_path: Path,
+    quality: str = "fast",
     on_progress: Optional[Callable[[int, str], None]] = None,
 ) -> Path:
     """
     调用腾讯云大模型服务平台 TokenHub 混元生 3D 接口（sk-... Bearer Key 鉴权）：
     1. POST {base_url}/v1/api/3d/submit
     2. POST {base_url}/v1/api/3d/query 轮询直到 status == completed
-    3. 下载 .glb 到本地存储，避免 24 小时链接过期与前端跨域
+    3. 流式下载 .glb 到本地存储，避免 24 小时链接过期与前端跨域
     """
     if not settings.tokenhub_api_key:
         raise RuntimeError(
             "未配置腾讯云 TokenHub 密钥，请在 backend/.env 中填写 TOKENHUB_API_KEY (sk-...)"
         )
 
+    is_pro = quality == "pro"
     base_url = settings.tokenhub_base_url.rstrip("/")
     model_name = settings.tokenhub_3d_model.strip() or "hy-3d-3.1"
     headers = {
@@ -69,46 +71,46 @@ def generate_with_tencent_tokenhub(
 
     front_b64 = base64.b64encode(view_paths["front"].read_bytes()).decode("ascii")
     multi_views = []
-    for view_key in ("left", "back", "right"):
-        if view_key in view_paths:
-            multi_views.append(
-                {
-                    "view_type": view_key,
-                    "view_image_base64": base64.b64encode(
-                        view_paths[view_key].read_bytes()
-                    ).decode("ascii"),
-                }
-            )
+    if is_pro:
+        for view_key in ("left", "back", "right"):
+            if view_key in view_paths:
+                multi_views.append(
+                    {
+                        "view_type": view_key,
+                        "view_image_base64": base64.b64encode(
+                            view_paths[view_key].read_bytes()
+                        ).decode("ascii"),
+                    }
+                )
 
     submit_payload: dict[str, Any] = {
         "model": model_name,
         "image_base64": front_b64,
-        "enable_pbr": True,
+        "enable_pbr": is_pro,
     }
     if multi_views:
         submit_payload["multi_view_images"] = multi_views
 
+    glb_remote_url: Optional[str] = None
     with httpx.Client(timeout=60.0) as client:
         resp = client.post(f"{base_url}/v1/api/3d/submit", headers=headers, json=submit_payload)
         if resp.status_code >= 400:
             raise RuntimeError(f"TokenHub 提交失败 (HTTP {resp.status_code}): {resp.text[:400]}")
         submit_body = resp.json()
 
-    if isinstance(submit_body.get("error"), dict):
-        err = submit_body["error"]
-        raise RuntimeError(f"TokenHub 接口报错 ({err.get('code')}): {err.get('message')}")
+        if isinstance(submit_body.get("error"), dict):
+            err = submit_body["error"]
+            raise RuntimeError(f"TokenHub 接口报错 ({err.get('code')}): {err.get('message')}")
 
-    job_id = submit_body.get("job_id") or submit_body.get("id") or submit_body.get("JobId")
-    if not job_id:
-        raise RuntimeError(f"TokenHub 未返回 job_id：{submit_body}")
+        job_id = submit_body.get("job_id") or submit_body.get("id") or submit_body.get("JobId")
+        if not job_id:
+            raise RuntimeError(f"TokenHub 未返回 job_id：{submit_body}")
 
-    if on_progress:
-        on_progress(30, f"TokenHub 已受理 ({str(job_id)[:8]}...)，云端生成 3D 中...")
+        if on_progress:
+            on_progress(30, f"TokenHub 已受理 ({str(job_id)[:8]}...)，云端生成 3D 中...")
 
-    glb_remote_url: Optional[str] = None
-    with httpx.Client(timeout=60.0) as client:
         for attempt in range(120):
-            time.sleep(3.0)
+            time.sleep(3.0 if is_pro else 2.0)
             q_resp = client.post(
                 f"{base_url}/v1/api/3d/query",
                 headers=headers,
@@ -134,12 +136,15 @@ def generate_with_tencent_tokenhub(
         raise RuntimeError("TokenHub 任务超时或未返回 .glb 下载链接")
 
     if on_progress:
-        on_progress(92, "正在将 .glb 模型拉取到本地服务...")
+        on_progress(90, "正在将 .glb 模型拉取到本地服务...")
 
     output_glb_path.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(timeout=120.0, follow_redirects=True) as client:
-        dl = client.get(glb_remote_url)
-        dl.raise_for_status()
-        output_glb_path.write_bytes(dl.content)
+    with httpx.Client(timeout=180.0, follow_redirects=True) as client:
+        with client.stream("GET", glb_remote_url) as dl:
+            dl.raise_for_status()
+            with open(output_glb_path, "wb") as f:
+                for chunk in dl.iter_bytes(chunk_size=131072):
+                    if chunk:
+                        f.write(chunk)
 
     return output_glb_path
