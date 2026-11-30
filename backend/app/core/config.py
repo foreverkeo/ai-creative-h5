@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     debug: bool = True
 
     # Provider 开关：
-    # - model3d_provider: mock | tencent_hunyuan3d
+    # - model3d_provider: mock | tencent_tokenhub | tencent_hunyuan3d
     # - music_provider:   mock | google_lyria | minimax
     model3d_provider: str = "mock"
     music_provider: str = "mock"
@@ -17,7 +17,12 @@ class Settings(BaseSettings):
     gemini_api_base_url: str = "https://generativelanguage.googleapis.com"
     gemini_api_revision: str = "2026-05-20"
 
-    # 腾讯云混元 3D API
+    # 腾讯云 TokenHub 混元生 3D（使用单个 sk-... API Key 鉴权）
+    tokenhub_api_key: str = ""
+    tokenhub_base_url: str = "https://tokenhub.tencentmaas.com"
+    tokenhub_3d_model: str = "hy-3d-3.1"
+
+    # 腾讯云传统 CAM 密钥版混元 3D API（SecretId + SecretKey）
     tencent_secret_id: str = ""
     tencent_secret_key: str = ""
     tencent_region: str = "ap-guangzhou"

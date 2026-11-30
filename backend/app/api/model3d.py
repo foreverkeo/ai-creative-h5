@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import create_task, update_task
 from app.services.mock_generators import generate_mock_glb
 from app.services.providers.tencent_hunyuan3d import generate_with_tencent_hunyuan3d
+from app.services.providers.tencent_tokenhub_3d import generate_with_tencent_tokenhub
 
 router = APIRouter(prefix="/api/v1/3d", tags=["3d"])
 
@@ -17,13 +18,23 @@ MAX_FILE_BYTES = 5 * 1024 * 1024  # 5MB 单张限制
 
 
 def _run_3d_pipeline(task_id: str, view_paths: Dict[str, Path], title: str) -> None:
-    """后台异步 3D 生成流水线：根据 .env 自动切换 mock 或腾讯云混元 3D"""
+    """后台异步 3D 生成流水线：根据 .env 自动切换 mock / tencent_tokenhub / tencent_hunyuan3d"""
     try:
         output_rel = f"outputs/{task_id}/model.glb"
         output_path = STORAGE_ROOT / output_rel
         provider = settings.model3d_provider.lower()
 
-        if provider == "tencent_hunyuan3d":
+        if provider == "tencent_tokenhub":
+            def on_progress(pct: int, label: str) -> None:
+                status = "preprocessing" if pct < 30 else ("generating" if pct < 90 else "postprocessing")
+                update_task(task_id, status=status, progress=pct, stage_label=label)
+
+            generate_with_tencent_tokenhub(
+                view_paths=view_paths,
+                output_glb_path=output_path,
+                on_progress=on_progress,
+            )
+        elif provider == "tencent_hunyuan3d":
             def on_progress(pct: int, label: str) -> None:
                 status = "preprocessing" if pct < 30 else ("generating" if pct < 90 else "postprocessing")
                 update_task(task_id, status=status, progress=pct, stage_label=label)
