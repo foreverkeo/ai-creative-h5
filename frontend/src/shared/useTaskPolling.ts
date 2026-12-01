@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { apiFetch } from './api';
 import type { TaskRecord } from './types';
 
 interface UseTaskPollingOptions<T> {
@@ -6,22 +7,26 @@ interface UseTaskPollingOptions<T> {
   endpointPrefix?: string;
   intervalMs?: number;
   onSuccess?: (task: TaskRecord<T>) => void;
+  onFail?: (task: TaskRecord<T>) => void;
 }
 
 /**
  * 通用异步任务轮询 Hook：
- * 提交任务拿到 task_id 后，每 2 秒查询一次状态，直到 succeeded 或 failed 自动停止。
+ * 提交任务拿到 task_id 后，自动携带登录 Token 轮询任务状态，直到 succeeded 或 failed 自动停止。
  */
 export function useTaskPolling<T>({
   taskId,
   endpointPrefix = '/api/v1/tasks',
   intervalMs = 2000,
   onSuccess,
+  onFail,
 }: UseTaskPollingOptions<T>) {
   const [task, setTask] = useState<TaskRecord<T> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const onSuccessRef = useRef(onSuccess);
+  const onFailRef = useRef(onFail);
   onSuccessRef.current = onSuccess;
+  onFailRef.current = onFail;
 
   useEffect(() => {
     if (!taskId) {
@@ -35,7 +40,7 @@ export function useTaskPolling<T>({
 
     const poll = async () => {
       try {
-        const res = await fetch(`${endpointPrefix}/${taskId}`);
+        const res = await apiFetch(`${endpointPrefix}/${taskId}`);
         if (!res.ok) throw new Error('查询任务状态失败');
         const data: TaskRecord<T> = await res.json();
         if (cancelled) return;
@@ -48,6 +53,7 @@ export function useTaskPolling<T>({
           return;
         }
         if (data.status === 'failed') {
+          onFailRef.current?.(data);
           return;
         }
         timer = window.setTimeout(poll, intervalMs);

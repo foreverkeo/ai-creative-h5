@@ -6,11 +6,12 @@ export default defineConfig({
   plugins: [react()],
   build: {
     rollupOptions: {
-      // 多入口配置：打包后可分别作为两个独立 H5 应用部署
+      // 多入口配置：打包后可分别作为独立 H5 应用与管理后台部署
       input: {
         portal: resolve(__dirname, 'index.html'),
         model3d: resolve(__dirname, '3d.html'),
         music: resolve(__dirname, 'music.html'),
+        admin: resolve(__dirname, 'admin.html'),
       },
     },
   },

@@ -5,11 +5,19 @@ import uuid
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
-from app.core.database import create_task, get_task, update_task
+from app.core.database import (
+    consume_quota_for_task,
+    create_task,
+    get_task,
+    micro_to_units,
+    refund_task_quota,
+    update_task,
+)
+from app.core.deps import get_current_user
 from app.services.lyrics_prep import sanitize_lyrics
 from app.services.mock_generators import generate_mock_wav
 from app.services.providers.domestic_llm import expand_prompt_with_domestic_llm
@@ -151,10 +159,15 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None
         )
     except Exception as exc:
         update_task(task_id, status="failed", stage_label="生成失败", error=str(exc))
+        refund_task_quota(task_id, f"音乐生成失败自动退还: {str(exc)[:80]}")
 
 
 @router.post("/tasks", status_code=202)
-def create_music_task(payload: MusicTaskRequest, background_tasks: BackgroundTasks):
+def create_music_task(
+    payload: MusicTaskRequest,
+    background_tasks: BackgroundTasks,
+    current_user: dict = Depends(get_current_user),
+):
     if payload.mode == "simple" and not payload.prompt.strip():
         raise HTTPException(status_code=400, detail="灵感模式下请输入场景或曲风描述")
     if payload.mode == "custom" and not payload.style_tags.strip():
@@ -169,6 +182,22 @@ def create_music_task(payload: MusicTaskRequest, background_tasks: BackgroundTas
         else payload.style_tags.strip()[:18]
     ) or "未命名音乐"
     title = (payload.title or "").strip() or default_title
+    sub_type = "instrumental" if payload.instrumental else "vocal"
+    sub_label = "纯音乐" if payload.instrumental else "带歌词"
+
+    try:
+        cost_micro, balance_after_micro = consume_quota_for_task(
+            user_id=current_user["id"],
+            app_type="music",
+            sub_type=sub_type,
+            task_id=task_id,
+            remark=f"AI 音乐({sub_label})生成: {title}",
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        detail = msg.split(":", 1)[1] if ":" in msg else msg
+        status_code = 402 if msg.startswith("INSUFFICIENT_QUOTA") else 403
+        raise HTTPException(status_code=status_code, detail=detail) from exc
 
     task = create_task(
         task_id=task_id,
@@ -178,11 +207,15 @@ def create_music_task(payload: MusicTaskRequest, background_tasks: BackgroundTas
             "mode": payload.mode,
             "prompt": payload.prompt,
             "instrumental": payload.instrumental,
+            "sub_type": sub_type,
             "style_tags": payload.style_tags,
             "lyrics": payload.lyrics,
             "provider": settings.music_provider,
         },
         stage_label="任务已提交，排队中...",
+        user_id=current_user["id"],
+        sub_type=sub_type,
+        cost_micro=cost_micro,
     )
 
     background_tasks.add_task(_run_music_pipeline, task_id, payload, title)
@@ -191,12 +224,17 @@ def create_music_task(payload: MusicTaskRequest, background_tasks: BackgroundTas
         "task_id": task["task_id"],
         "status": task["status"],
         "stage_label": task["stage_label"],
+        "sub_type": sub_type,
+        "cost_units": micro_to_units(cost_micro),
+        "balance_after_units": micro_to_units(balance_after_micro),
     }
 
 
 @router.get("/tasks/{task_id}")
-def get_music_task(task_id: str):
+def get_music_task(task_id: str, current_user: dict = Depends(get_current_user)):
     task = get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
+    if current_user.get("role") != "admin" and task.get("user_id") != current_user["id"]:
+        raise HTTPException(status_code=403, detail="无权查看该任务")
     return task

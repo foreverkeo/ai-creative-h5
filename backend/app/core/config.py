@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
 
+    # 账户认证、初始管理员与平台对接
+    auth_secret_key: str = ""
+    token_expire_hours: int = 168
+    admin_username: str = "admin"
+    admin_password: str = "admin123456"
+    platform_api_key: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>两款应用图文介绍海报预览（对标昭见样式）</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #0b1324;
+      color: #e2e8f0;
+      padding: 32px 20px 60px;
+    }
+    .header {
+      max-width: 960px;
+      margin: 0 auto 28px;
+      text-align: center;
+    }
+    .header h1 { font-size: 22px; color: #fff; margin-bottom: 8px; }
+    .header p { font-size: 13px; color: #94a3b8; }
+    .grid {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 36px;
+    }
+    .poster-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .poster-label {
+      font-size: 13px;
+      color: #93c5fd;
+      font-weight: 600;
+    }
+    .poster {
+      position: relative;
+      width: 375px;
+      height: 680px;
+      border-radius: 26px;
+      overflow: hidden;
+      background: linear-gradient(180deg, #dceeff 0%, #c8e3ff 42%, #b5d8fb 100%);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.7);
+    }
+    .poster img.hero {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .poster .veil {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(226, 242, 255, 0.94) 0%,
+        rgba(226, 242, 255, 0.45) 26%,
+        rgba(226, 242, 255, 0.04) 48%,
+        rgba(188, 220, 252, 0.55) 72%,
+        rgba(178, 213, 250, 0.90) 100%
+      );
+    }
+    .poster .content {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 8px;
+    }
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #38bdf8, #2563eb);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 13px;
+      box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25);
+    }
+    .brand-name {
+      font-size: 13px;
+      font-weight: 800;
+      color: #0f3c7c;
+    }
+    .title-area { text-align: center; }
+    .main-title {
+      font-size: 25px;
+      font-weight: 900;
+      color: #0c3572;
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+    }
+    .meta {
+      font-size: 10.5px;
+      color: #35629e;
+      margin-top: 5px;
+      font-weight: 500;
+    }
+    .tagline {
+      font-size: 13px;
+      font-weight: 800;
+      color: #103b7a;
+      margin-top: 5px;
+    }
+    .quota-pill {
+      display: inline-block;
+      margin-top: 7px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid rgba(59, 130, 246, 0.28);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #1755a8;
+    }
+    .cards {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card {
+      background: rgba(255, 255, 255, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.95);
+      border-radius: 13px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 3px 10px rgba(15, 60, 124, 0.08);
+    }
+    .card-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #2d8cff, #0f62da);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .card h3 {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #143d78;
+      margin-bottom: 2px;
+    }
+    .card p {
+      font-size: 10.8px;
+      line-height: 1.38;
+      color: #3f5d85;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>两款 AI 应用「模型介绍」竖版海报预览（对标「昭见」风格）</h1>
+    <p>可直接右键截图保存用于算力平台（h5-suanli.hnicae.com）上架展示；H5 应用内点击「介绍」按钮亦内置同款弹窗。</p>
+  </div>
+
+  <div class="grid">
+    <!-- 海报 1：灵构 三视图转3D生成 -->
+    <div class="poster-wrap">
+      <div class="poster-label">应用 1：灵构 · 三视图转 3D 生成</div>
+      <div class="poster">
+        <img class="hero" src="assets/intro-3d-hero.jpg" alt="灵构 3D" />
+        <div class="veil"></div>
+        <div class="content">
+          <div>
+            <div class="brand">
+              <div class="brand-icon">3D</div>
+              <span class="brand-name">灵构 3D</span>
+            </div>
+            <div class="title-area">
+              <div class="main-title">灵构 三视图转3D生成</div>
+              <div class="meta">产品推出方：AI 创作工坊 &nbsp;|&nbsp; 产品类型：AI 3D 资产生成</div>
+              <div class="tagline">用单图或三视图 快速构建可交互 PBR 3D 模型</div>
+              <div class="quota-pill">每 1 份可生成 10 个快速版 或 3 个高精版 3D 模型</div>
+            </div>
+          </div>
+
+          <div class="cards">
+            <div class="card">
+              <div class="card-icon">👥</div>
+              <div>
+                <h3>适合谁</h3>
+                <p>电商商品展示、文创手办打样、游戏独立开发与希望零门槛做 3D 的用户。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">🖼</div>
+              <div>
+                <h3>单图或三视图</h3>
+                <p>只传一张正面照即可快速成模；补齐左、背、右视角细节还原更精准。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">⚡</div>
+              <div>
+                <h3>快速 / 高精双档</h3>
+                <p>快速模式约 30~60 秒极速预览；高精模式支持多视角融合与真实 PBR 材质。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">💎</div>
+              <div>
+                <h3>即看即用 .glb</h3>
+                <p>生成后自动压缩优化体积，手机端 360° 触控旋转查看并一键导出标准 .glb 文件。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 海报 2：音织 AI词曲音乐生成 -->
+    <div class="poster-wrap">
+      <div class="poster-label">应用 2：音织 · AI 词曲音乐生成</div>
+      <div class="poster">
+        <img class="hero" src="assets/intro-music-hero.jpg" alt="音织 AI" />
+        <div class="veil"></div>
+        <div class="content">
+          <div>
+            <div class="brand">
+              <div class="brand-icon">♪</div>
+              <span class="brand-name">音织 AI</span>
+            </div>
+            <div class="title-area">
+              <div class="main-title">音织 AI词曲音乐生成</div>
+              <div class="meta">产品推出方：AI 创作工坊 &nbsp;|&nbsp; 产品类型：AI 音乐创作生成</div>
+              <div class="tagline">用一句话灵感或分段歌词 谱写广播级完整歌曲</div>
+              <div class="quota-pill">每 1 份可生成 20 条纯音乐 或 10 条带歌词歌曲</div>
+            </div>
+          </div>
+
+          <div class="cards">
+            <div class="card">
+              <div class="card-icon">👥</div>
+              <div>
+                <h3>适合谁</h3>
+                <p>短视频配乐创作者、播客自媒体、品牌活动企划与零乐理基础的音乐爱好者。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">✨</div>
+              <div>
+                <h3>一句话出旋律</h3>
+                <p>只需描述画面氛围、情绪或风格（如“雨夜咖啡馆爵士”），AI 自动完成词曲编排。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">📝</div>
+              <div>
+                <h3>歌词精准定制</h3>
+                <p>自由输入曲风标签与分段歌词，支持一键切换纯器乐伴奏或完整人声演唱。</p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-icon">🎵</div>
+              <div>
+                <h3>波形试听与无损下载</h3>
+                <p>支持 30 秒快速试听与完整歌曲输出，可视化波形拖拽定位并导出 MP3 / WAV 音频。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

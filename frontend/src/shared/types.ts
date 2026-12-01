@@ -9,6 +9,97 @@ export type TaskStatus =
   | 'failed';
 
 export type Model3DQuality = 'fast' | 'pro';
+export type AppType = '3d' | 'music';
+
+export interface QuotaRules {
+  music_instrumental_per_unit: number;
+  music_vocal_per_unit: number;
+  model3d_fast_per_unit: number;
+  model3d_pro_per_unit: number;
+  register_bonus_3d_units: number;
+  register_bonus_music_units: number;
+  allow_public_register: boolean;
+  unit_costs: {
+    music_instrumental: number;
+    music_vocal: number;
+    model3d_fast: number;
+    model3d_pro: number;
+  };
+}
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  nickname: string;
+  phone: string;
+  role: 'user' | 'admin';
+  status: 'active' | 'disabled';
+  external_platform_uid: string | null;
+  model3d_units: number;
+  music_units: number;
+  remaining: {
+    model3d_fast: number;
+    model3d_pro: number;
+    music_instrumental: number;
+    music_vocal: number;
+  };
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+}
+
+export interface AdminUserRecord extends UserProfile {
+  task_count: number;
+}
+
+export interface QuotaLedgerItem {
+  id: string;
+  user_id: string;
+  username?: string | null;
+  nickname?: string | null;
+  app_type: AppType;
+  action: 'consume' | 'refund' | 'redeem' | 'admin_adjust' | 'platform_grant' | 'register_bonus';
+  sub_type: string;
+  delta_units: number;
+  balance_after_units: number;
+  task_id: string | null;
+  ref_no: string | null;
+  remark: string;
+  created_at: string;
+}
+
+export interface RedeemCodeRecord {
+  code: string;
+  app_type: AppType;
+  units: number;
+  status: 'unused' | 'used' | 'revoked';
+  used_by: string | null;
+  used_by_username?: string | null;
+  used_at: string | null;
+  batch_note: string;
+  created_at: string;
+}
+
+export interface AdminOverview {
+  total_users: number;
+  active_users: number;
+  total_tasks: number;
+  today_tasks: number;
+  breakdown: {
+    model3d_total: number;
+    model3d_fast: number;
+    model3d_pro: number;
+    music_total: number;
+    music_instrumental: number;
+    music_vocal: number;
+    failed_total: number;
+  };
+  net_consumed_units: {
+    '3d': number;
+    music: number;
+  };
+  storage_bytes: number;
+}
 
 export interface Model3DResult {
   glb_url: string;
@@ -31,13 +122,18 @@ export interface MusicResult {
 
 export interface TaskRecord<TResult = Record<string, unknown>> {
   task_id: string;
-  type: '3d' | 'music';
+  type: AppType;
+  sub_type?: string;
   status: TaskStatus;
   progress: number;
   stage_label: string;
   input: Record<string, unknown>;
   result: TResult | null;
   error: string | null;
+  user_id?: string | null;
+  username?: string | null;
+  cost_units?: number;
+  refunded?: boolean;
   created_at: string;
   updated_at: string;
 }
