@@ -50,21 +50,26 @@
     }
     .poster img.hero {
       position: absolute;
-      inset: 0;
+      top: 0;
+      left: 0;
+      right: 0;
       width: 100%;
-      height: 100%;
+      height: 90%;
       object-fit: cover;
+      object-position: center;
     }
     .poster .veil {
       position: absolute;
       inset: 0;
       background: linear-gradient(
         180deg,
-        rgba(226, 242, 255, 0.94) 0%,
-        rgba(226, 242, 255, 0.45) 26%,
-        rgba(226, 242, 255, 0.04) 48%,
-        rgba(188, 220, 252, 0.55) 72%,
-        rgba(178, 213, 250, 0.90) 100%
+        rgba(226, 242, 255, 0.92) 0%,
+        rgba(226, 242, 255, 0.42) 20%,
+        rgba(226, 242, 255, 0.0) 34%,
+        rgba(226, 242, 255, 0.0) 56%,
+        rgba(188, 220, 252, 0.72) 76%,
+        rgba(181, 216, 251, 1) 90%,
+        rgba(181, 216, 251, 1) 100%
       );
     }
     .poster .content {
@@ -74,81 +79,81 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 18px 16px;
+      padding: 15px 14px 12px;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 7px;
-      margin-bottom: 8px;
+      gap: 6px;
+      margin-bottom: 6px;
     }
     .brand-icon {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
       background: linear-gradient(135deg, #38bdf8, #2563eb);
       display: flex;
       align-items: center;
       justify-content: center;
       color: #fff;
       font-weight: 800;
-      font-size: 13px;
+      font-size: 11px;
       box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25);
     }
     .brand-name {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 800;
       color: #0f3c7c;
     }
     .title-area { text-align: center; }
     .main-title {
-      font-size: 25px;
+      font-size: 22px;
       font-weight: 900;
       color: #0c3572;
       letter-spacing: -0.3px;
       line-height: 1.2;
     }
     .meta {
-      font-size: 10.5px;
+      font-size: 9.5px;
       color: #35629e;
-      margin-top: 5px;
+      margin-top: 3px;
       font-weight: 500;
     }
     .tagline {
-      font-size: 13px;
+      font-size: 11.5px;
       font-weight: 800;
       color: #103b7a;
-      margin-top: 5px;
+      margin-top: 3px;
     }
     .quota-pill {
       display: inline-block;
-      margin-top: 7px;
-      padding: 3px 10px;
+      margin-top: 6px;
+      padding: 2px 9px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.85);
       border: 1px solid rgba(59, 130, 246, 0.28);
-      font-size: 10.5px;
+      font-size: 9.5px;
       font-weight: 700;
       color: #1755a8;
     }
     .cards {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }
     .card {
-      background: rgba(255, 255, 255, 0.88);
+      background: rgba(255, 255, 255, 0.85);
       border: 1px solid rgba(255, 255, 255, 0.95);
-      border-radius: 13px;
-      padding: 9px 12px;
+      border-radius: 10px;
+      padding: 6px 10px;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       box-shadow: 0 3px 10px rgba(15, 60, 124, 0.08);
     }
     .card-icon {
-      width: 34px;
-      height: 34px;
+      width: 26px;
+      height: 26px;
       border-radius: 50%;
       background: linear-gradient(135deg, #2d8cff, #0f62da);
       color: #fff;
@@ -156,18 +161,19 @@
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      font-size: 15px;
+      font-size: 12px;
       font-weight: 700;
     }
     .card h3 {
-      font-size: 12.5px;
+      font-size: 11px;
       font-weight: 800;
       color: #143d78;
-      margin-bottom: 2px;
+      margin-bottom: 1px;
+      line-height: 1.25;
     }
     .card p {
-      font-size: 10.8px;
-      line-height: 1.38;
+      font-size: 9.5px;
+      line-height: 1.32;
       color: #3f5d85;
     }
   </style>
