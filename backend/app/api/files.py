@@ -3,11 +3,12 @@ from pathlib import Path
 from typing import Iterator
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
 STORAGE_ROOT = (Path(__file__).resolve().parents[2] / "storage").resolve()
+ALLOWED_SUBDIRS = ("uploads", "outputs")
 
 EXTRA_MIME_TYPES = {
     ".glb": "model/gltf-binary",
@@ -18,6 +19,7 @@ EXTRA_MIME_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+ALLOWED_EXTENSIONS = set(EXTRA_MIME_TYPES.keys())
 
 
 def _iter_file(path: Path, start: int, length: int, chunk_size: int = 65536) -> Iterator[bytes]:
@@ -32,17 +34,34 @@ def _iter_file(path: Path, start: int, length: int, chunk_size: int = 65536) -> 
             yield data
 
 
+def _resolve_safe_media_path(subpath: str) -> Path:
+    """严格校验文件路径：仅允许访问 storage/uploads 与 storage/outputs 下的白名单媒体文件。"""
+    target = (STORAGE_ROOT / subpath).resolve()
+    if not target.is_relative_to(STORAGE_ROOT) or not target.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    rel_parts = target.relative_to(STORAGE_ROOT).parts
+    if len(rel_parts) < 2 or rel_parts[0] not in ALLOWED_SUBDIRS:
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    if any(part.startswith(".") for part in rel_parts):
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    if target.suffix.lower() not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=403, detail="不允许访问该文件类型")
+
+    return target
+
+
 @router.api_route("/{subpath:path}", methods=["GET", "HEAD"])
 def serve_file(subpath: str, request: Request):
     """
-    本地文件服务：
+    本地媒体文件服务：
+    - 严格限制在 storage/uploads 与 storage/outputs 白名单目录和媒体后缀内，阻断 .secret_key / tasks.db 泄露
     - 强制返回 Accept-Ranges: bytes 与 206 Partial Content，确保 wavesurfer.js 拖动进度条不卡死重播
     - 返回正确的 model/gltf-binary MIME 类型，确保 <model-viewer> 正常渲染 .glb
     """
-    target = (STORAGE_ROOT / subpath).resolve()
-    if not str(target).startswith(str(STORAGE_ROOT)) or not target.is_file():
-        raise HTTPException(status_code=404, detail="文件不存在")
-
+    target = _resolve_safe_media_path(subpath)
     file_size = target.stat().st_size
     content_type = EXTRA_MIME_TYPES.get(target.suffix.lower()) or (
         mimetypes.guess_type(str(target))[0] or "application/octet-stream"
@@ -53,6 +72,12 @@ def serve_file(subpath: str, request: Request):
         "Accept-Ranges": "bytes",
         "Cache-Control": "public, max-age=3600",
     }
+
+    if file_size == 0:
+        if range_header and range_header.startswith("bytes="):
+            raise HTTPException(status_code=416, detail="空文件不支持 Range 请求")
+        headers["Content-Length"] = "0"
+        return Response(content=b"", status_code=200, media_type=content_type, headers=headers)
 
     if range_header and range_header.startswith("bytes="):
         try:

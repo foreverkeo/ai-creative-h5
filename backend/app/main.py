@@ -27,13 +27,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 允许 H5 前端跨域访问（包括加载 .glb 模型、音频文件与 Range 请求头）
+# 允许 H5 前端跨域访问（鉴权走 Bearer Token 而非 Cookie，关闭 allow_credentials）
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=settings.get_cors_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    allow_headers=["Authorization", "Content-Type", "X-Platform-Key", "Range"],
     expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
 
@@ -48,12 +48,8 @@ app.include_router(files_router)
 
 @app.get("/api/health")
 def health_check():
-    """健康检查接口：供 H5 前端确认后端服务是否在线"""
+    """健康检查接口：供 H5 前端确认后端服务是否在线（不暴露内部 Provider 选型）"""
     return {
         "status": "ok",
         "app_name": settings.app_name,
-        "providers": {
-            "model3d": settings.model3d_provider,
-            "music": settings.music_provider,
-        },
     }

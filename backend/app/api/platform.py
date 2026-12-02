@@ -78,7 +78,11 @@ def platform_sso(payload: PlatformSsoRequest):
         raise HTTPException(status_code=403, detail="该账户已被停用")
 
     update_user_last_login(user["id"])
-    token = create_access_token(user["id"], user["role"])
+    token = create_access_token(
+        user["id"],
+        user["role"],
+        token_version=int(user.get("token_version", 0)),
+    )
     qs = get_quota_settings()
     return {
         "token": token,

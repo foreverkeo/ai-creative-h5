@@ -24,6 +24,8 @@ def get_current_user(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="用户不存在或已被移除")
     if user["status"] != "active":
         raise HTTPException(status_code=403, detail="当前账户已被停用，请联系管理员")
+    if int(payload.get("tv", 0)) != int(user.get("token_version", 0)):
+        raise HTTPException(status_code=401, detail="登录状态已失效（密码已变更），请重新登录")
     return user
 
 

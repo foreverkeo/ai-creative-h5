@@ -85,6 +85,16 @@ def _ensure_task_columns(conn: sqlite3.Connection) -> None:
             conn.execute(ddl)
 
 
+def _ensure_user_columns(conn: sqlite3.Connection) -> None:
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    migrations = {
+        "token_version": "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
+    }
+    for col_name, ddl in migrations.items():
+        if col_name not in cols:
+            conn.execute(ddl)
+
+
 def init_db() -> None:
     """初始化 SQLite 表结构并播种默认配置与初始管理员账户。"""
     with _get_conn() as conn:
@@ -123,10 +133,12 @@ def init_db() -> None:
                 music_units_micro INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                last_login_at TEXT
+                last_login_at TEXT,
+                token_version INTEGER NOT NULL DEFAULT 0
             )
             """
         )
+        _ensure_user_columns(conn)
 
         conn.execute(
             """
@@ -458,6 +470,7 @@ def update_user_fields(
     if new_password is not None:
         fields.append("password_hash = ?")
         values.append(hash_password(new_password))
+        fields.append("token_version = token_version + 1")
 
     values.append(user_id)
     with _get_conn() as conn:
@@ -1170,9 +1183,11 @@ def _dir_size(path: Path) -> int:
 
 def _remove_task_files(task_id: str, storage_root: Path) -> int:
     freed = 0
+    resolved_root = storage_root.resolve()
     for sub in ("uploads", "outputs"):
-        folder = (storage_root / sub / task_id).resolve()
-        if str(folder).startswith(str(storage_root.resolve())) and folder.exists():
+        sub_root = (resolved_root / sub).resolve()
+        folder = (sub_root / task_id).resolve()
+        if folder != sub_root and folder.is_relative_to(sub_root) and folder.exists():
             freed += _dir_size(folder)
             shutil.rmtree(folder, ignore_errors=True)
     return freed

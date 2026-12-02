@@ -1,7 +1,9 @@
 import base64
+import functools
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 from pathlib import Path
@@ -13,8 +15,9 @@ SECRET_FILE = Path(__file__).resolve().parents[2] / "storage" / ".secret_key"
 PBKDF2_ITERATIONS = 120_000
 
 
+@functools.lru_cache(maxsize=1)
 def get_secret_key() -> bytes:
-    """获取用于签发 Bearer Token 的密钥；未配置时自动生成并持久化到 storage/.secret_key。"""
+    """获取用于签发 Bearer Token 的密钥并缓存到内存；未配置时自动生成并持久化到 storage/.secret_key。"""
     if settings.auth_secret_key.strip():
         return settings.auth_secret_key.strip().encode("utf-8")
 
@@ -26,6 +29,10 @@ def get_secret_key() -> bytes:
 
     generated = secrets.token_urlsafe(48)
     SECRET_FILE.write_text(generated, encoding="utf-8")
+    try:
+        os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        pass
     return generated.encode("utf-8")
 
 
@@ -66,7 +73,12 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-def create_access_token(user_id: str, role: str, expire_hours: Optional[int] = None) -> str:
+def create_access_token(
+    user_id: str,
+    role: str,
+    expire_hours: Optional[int] = None,
+    token_version: int = 0,
+) -> str:
     """签发标准 HMAC-SHA256 JWT 格式访问令牌。"""
     now = int(time.time())
     hours = expire_hours if expire_hours is not None else settings.token_expire_hours
@@ -74,6 +86,7 @@ def create_access_token(user_id: str, role: str, expire_hours: Optional[int] = N
     payload = {
         "sub": user_id,
         "role": role,
+        "tv": int(token_version),
         "iat": now,
         "exp": now + max(1, hours) * 3600,
     }
@@ -86,10 +99,17 @@ def create_access_token(user_id: str, role: str, expire_hours: Optional[int] = N
 
 
 def decode_access_token(token: str) -> Optional[dict[str, Any]]:
-    """校验签名与有效期并解析令牌载荷。"""
+    """校验算法头、签名与有效期并解析令牌载荷。"""
     try:
         header_b64, payload_b64, sig_b64 = token.split(".", 2)
     except ValueError:
+        return None
+
+    try:
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(header, dict) or header.get("alg") != "HS256":
         return None
 
     signing_input = f"{header_b64}.{payload_b64}"
@@ -105,6 +125,8 @@ def decode_access_token(token: str) -> Optional[dict[str, Any]]:
     try:
         payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
     except Exception:
+        return None
+    if not isinstance(payload, dict):
         return None
 
     exp = payload.get("exp")

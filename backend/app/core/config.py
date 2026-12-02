@@ -39,12 +39,18 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
 
-    # 账户认证、初始管理员与平台对接
+    # 账户认证、初始管理员、CORS 与平台对接
     auth_secret_key: str = ""
     token_expire_hours: int = 168
     admin_username: str = "admin"
     admin_password: str = "admin123456"
     platform_api_key: str = ""
+    cors_origins: str = ""
+
+    def get_cors_origins(self) -> list[str]:
+        if self.cors_origins.strip():
+            return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        return ["*"]
 
     model_config = SettingsConfigDict(
         env_file=".env",

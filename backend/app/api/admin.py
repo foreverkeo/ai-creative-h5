@@ -139,8 +139,8 @@ def admin_update_user(
     target = get_user_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
-    if user_id == admin_user["id"] and payload.status == "disabled":
-        raise HTTPException(status_code=400, detail="不能禁用当前登录的管理员自己")
+    if user_id == admin_user["id"] and (payload.status == "disabled" or payload.role == "user"):
+        raise HTTPException(status_code=400, detail="不能禁用或降级当前登录的管理员自己")
 
     updated = update_user_fields(
         user_id,

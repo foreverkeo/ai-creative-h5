@@ -81,7 +81,11 @@ def register(payload: RegisterRequest):
     )
     update_user_last_login(user["id"])
     fresh = get_user_by_username(username) or user
-    token = create_access_token(fresh["id"], fresh["role"])
+    token = create_access_token(
+        fresh["id"],
+        fresh["role"],
+        token_version=int(fresh.get("token_version", 0)),
+    )
     return {
         "token": token,
         "user": format_user_with_quota(fresh, qs),
@@ -101,7 +105,11 @@ def login(payload: LoginRequest):
     update_user_last_login(user["id"])
     fresh = get_user_by_username(username) or user
     qs = get_quota_settings()
-    token = create_access_token(fresh["id"], fresh["role"])
+    token = create_access_token(
+        fresh["id"],
+        fresh["role"],
+        token_version=int(fresh.get("token_version", 0)),
+    )
     return {
         "token": token,
         "user": format_user_with_quota(fresh, qs),
