@@ -12,12 +12,15 @@ from app.core.config import settings
 from app.core.database import (
     consume_quota_for_task,
     create_task,
+    get_custom_blocked_words,
     get_task,
     micro_to_units,
+    record_moderation_log,
     refund_task_quota,
     update_task,
 )
 from app.core.deps import get_current_user
+from app.services.content_moderation import moderate_music_text, validate_music_input_lengths
 from app.services.lyrics_prep import sanitize_lyrics
 from app.services.mock_generators import generate_mock_wav
 from app.services.providers.domestic_llm import expand_prompt_with_domestic_llm
@@ -54,11 +57,12 @@ def _try_transcode_mp3(wav_path: Path, mp3_path: Path) -> bool:
     return res.returncode == 0 and mp3_path.exists()
 
 
-def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None:
-    """后台异步音乐生成流水线：支持 Google Lyria 3.5 / MiniMax / Mock 模式"""
+def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str, user_id: str) -> None:
+    """后台异步音乐生成流水线：支持 Google Lyria 3.5 / MiniMax / Mock 模式，含 AI 输出歌词二次合规审核"""
     try:
         provider = settings.music_provider.lower()
         output_dir = STORAGE_ROOT / "outputs" / task_id
+        custom_words = get_custom_blocked_words()
 
         if provider == "google_lyria" and req.mode == "simple":
             # Lyria 3.5 原生内置多语种作词与曲式结构推理，直传用户自然语言效果更自然
@@ -69,6 +73,22 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None
             update_task(task_id, status="preprocessing", progress=18, stage_label="正在润色曲风与清洗中文歌词标签...")
             if req.mode == "simple":
                 final_style, final_lyrics = expand_prompt_with_domestic_llm(req.prompt, req.instrumental)
+                # AI 扩写歌词产出后，先审后唱，避免违规歌词进入音频合成
+                if not req.instrumental and final_lyrics:
+                    ai_check = moderate_music_text(final_lyrics, custom_words=custom_words, user_id=user_id)
+                    if not ai_check.allowed:
+                        record_moderation_log(
+                            user_id=user_id,
+                            app_type="music",
+                            stage="ai_output",
+                            provider=ai_check.provider,
+                            decision=ai_check.decision,
+                            category=ai_check.category,
+                            reason=ai_check.reason,
+                            excerpt=final_lyrics,
+                            task_id=task_id,
+                        )
+                        raise RuntimeError(f"AI 生成歌词未通过合规审核：{ai_check.reason}")
             else:
                 final_style = req.style_tags.strip() or "pop, melodic"
                 if req.instrumental and "instrumental" not in final_style.lower():
@@ -101,12 +121,29 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str) -> None
                 audio_format=req.audio_format,
                 on_progress=on_progress,
             )
+            if lyria_lyrics:
+                # Lyria 原生生成的歌词必须二次复检；不通过则立即删除音频并退还份数
+                lyria_check = moderate_music_text(lyria_lyrics, custom_words=custom_words, user_id=user_id)
+                if not lyria_check.allowed:
+                    shutil.rmtree(output_dir, ignore_errors=True)
+                    record_moderation_log(
+                        user_id=user_id,
+                        app_type="music",
+                        stage="ai_output",
+                        provider=lyria_check.provider,
+                        decision=lyria_check.decision,
+                        category=lyria_check.category,
+                        reason=lyria_check.reason,
+                        excerpt=lyria_lyrics,
+                        task_id=task_id,
+                    )
+                    raise RuntimeError(f"生成歌词未通过合规审核，已拦截并退还份数：{lyria_check.reason}")
+                final_lyrics = lyria_lyrics
+
             rel_audio = f"outputs/{task_id}/{audio_path.name}"
             preview_url = f"/api/v1/files/{rel_audio}"
             lossless_url = preview_url
             preview_format = fmt
-            if lyria_lyrics:
-                final_lyrics = lyria_lyrics
         elif provider == "minimax":
             def on_progress(pct: int, label: str) -> None:
                 status = "generating" if pct < 80 else "postprocessing"
@@ -175,6 +212,43 @@ def create_music_task(
     if payload.mode == "custom" and not payload.instrumental and not payload.lyrics.strip():
         raise HTTPException(status_code=400, detail="非纯器乐模式下请输入歌词")
 
+    # 1. 输入长度与内容合规前置审核（在扣减份数前执行，违规不扣费、不调外部 API）
+    length_err = validate_music_input_lengths(
+        title=(payload.title or "").strip(),
+        prompt=payload.prompt,
+        style_tags=payload.style_tags,
+        lyrics=payload.lyrics,
+    )
+    if length_err:
+        raise HTTPException(status_code=400, detail=length_err)
+
+    combined_input = "\n".join(
+        part.strip()
+        for part in (payload.title or "", payload.prompt, payload.style_tags, payload.lyrics)
+        if part and part.strip()
+    )
+    if combined_input:
+        mod_res = moderate_music_text(
+            combined_input,
+            custom_words=get_custom_blocked_words(),
+            user_id=current_user["id"],
+        )
+        if not mod_res.allowed:
+            log_info = record_moderation_log(
+                user_id=current_user["id"],
+                app_type="music",
+                stage="input",
+                provider=mod_res.provider,
+                decision=mod_res.decision,
+                category=mod_res.category,
+                reason=mod_res.reason,
+                excerpt=combined_input,
+            )
+            detail = mod_res.reason
+            if log_info.get("auto_disabled"):
+                detail += "（因多次触发违规，账户已被自动停用，请联系管理员）"
+            raise HTTPException(status_code=400, detail=detail)
+
     task_id = f"mus_{uuid.uuid4().hex[:10]}"
     default_title = (
         payload.prompt.strip()[:14]
@@ -218,7 +292,7 @@ def create_music_task(
         cost_micro=cost_micro,
     )
 
-    background_tasks.add_task(_run_music_pipeline, task_id, payload, title)
+    background_tasks.add_task(_run_music_pipeline, task_id, payload, title, current_user["id"])
 
     return {
         "task_id": task["task_id"],

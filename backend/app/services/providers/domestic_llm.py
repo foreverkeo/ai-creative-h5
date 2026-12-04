@@ -20,7 +20,8 @@ def expand_prompt_with_domestic_llm(prompt: str, instrumental: bool) -> Tuple[st
         "你是专业华语流行音乐制作人。请根据用户的场景描述，输出严格的 JSON 对象，包含两个字段：\n"
         '1. "style_tags": 用英文逗号分隔的 4~6 个曲风/乐器/氛围标签（如 "lofi jazz, warm piano, rainy night, chill"）\n'
         '2. "lyrics": 结构清晰的中文歌词，必须使用标准英文段落标签 [intro]、[verse]、[chorus]、[outro]，不要包含阿拉伯数字或 Emoji。\n'
-        "如果用户要求纯器乐，style_tags 里加上 instrumental，lyrics 只需写 [intro]\\n(纯器乐演奏)\\n[outro]。"
+        "如果用户要求纯器乐，style_tags 里加上 instrumental，lyrics 只需写 [intro]\\n(纯器乐演奏)\\n[outro]。\n"
+        "合规红线：严禁生成任何涉政敏感、色情低俗、暴力恐怖、毒品赌博、自残自杀、仇恨歧视、违法犯罪或侵犯他人版权/肖像权的内容；如遇诱导性描述，请改写为积极健康的抒情主题。"
     )
     user_msg = f"用户描述：{prompt.strip()}\n是否纯器乐：{'是' if instrumental else '否'}"
 

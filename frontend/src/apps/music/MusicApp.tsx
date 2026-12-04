@@ -466,6 +466,10 @@ export default function MusicApp() {
             )}
           </button>
 
+          <p className="text-[10px] text-slate-500 text-center leading-relaxed -mt-1.5">
+            请勿输入违法违规、低俗涉政或侵权歌词，提交与生成内容将自动进行合规审核
+          </p>
+
           {/* 异步进度条 */}
           {task && task.status !== 'succeeded' && task.status !== 'failed' && (
             <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-3.5 space-y-2">
@@ -488,7 +492,12 @@ export default function MusicApp() {
             <section className="rounded-2xl bg-slate-800/60 border border-fuchsia-500/30 p-3.5 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-xs font-semibold text-white">{currentTrack.title}</h2>
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-xs font-semibold text-white">{currentTrack.title}</h2>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">
+                      AI 生成内容
+                    </span>
+                  </div>
                   <p className="text-[10px] text-fuchsia-300/90 mt-0.5">{currentTrack.style_tags}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

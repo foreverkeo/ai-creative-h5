@@ -190,6 +190,30 @@ def init_db() -> None:
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS moderation_logs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                app_type TEXT NOT NULL DEFAULT 'music',
+                stage TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL DEFAULT '',
+                excerpt TEXT NOT NULL DEFAULT '',
+                task_id TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_moderation_user_created ON moderation_logs(user_id, created_at DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_moderation_created ON moderation_logs(created_at DESC)"
+        )
+
         now = _now_iso()
         for key, value in DEFAULT_QUOTA_SETTINGS.items():
             conn.execute(
@@ -1311,4 +1335,163 @@ def get_admin_overview(storage_root: Path) -> dict[str, Any]:
             "music": consumed_music,
         },
         "storage_bytes": storage_bytes,
+    }
+
+
+# ==================== 内容安全审核日志与自定义词库 ====================
+
+CUSTOM_BLOCKED_WORDS_KEY = "moderation_custom_words"
+
+
+def get_custom_blocked_words() -> list[str]:
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT value FROM system_settings WHERE key = ?",
+            (CUSTOM_BLOCKED_WORDS_KEY,),
+        ).fetchone()
+    if not row or not row["value"]:
+        return []
+    raw = str(row["value"])
+    parts = [p.strip() for chunk in raw.replace("，", ",").splitlines() for p in chunk.split(",")]
+    return [p for p in parts if p]
+
+
+def update_custom_blocked_words(words: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for w in words:
+        s = w.strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            cleaned.append(s)
+    now = _now_iso()
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO system_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (CUSTOM_BLOCKED_WORDS_KEY, "\n".join(cleaned), now),
+        )
+        conn.commit()
+    return cleaned
+
+
+def record_moderation_log(
+    *,
+    user_id: Optional[str],
+    app_type: str,
+    stage: str,
+    provider: str,
+    decision: str,
+    category: str,
+    reason: str,
+    excerpt: str,
+    task_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """写入内容审核拦截日志；普通用户 24 小时内连续触发违规达阈值时自动停用账户。"""
+    now = _now_iso()
+    log_id = f"mod_{uuid.uuid4().hex[:12]}"
+    auto_disabled = False
+
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO moderation_logs (
+                id, user_id, app_type, stage, provider, decision,
+                category, reason, excerpt, task_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                log_id,
+                user_id,
+                app_type,
+                stage,
+                provider,
+                decision,
+                category,
+                reason[:200],
+                excerpt[:300],
+                task_id,
+                now,
+            ),
+        )
+
+        threshold = int(getattr(settings, "moderation_auto_ban_threshold", 5) or 0)
+        if user_id and stage == "input" and threshold > 0:
+            cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+            cnt = conn.execute(
+                """
+                SELECT COUNT(*) AS c FROM moderation_logs
+                WHERE user_id = ? AND stage = 'input' AND created_at >= ?
+                """,
+                (user_id, cutoff),
+            ).fetchone()["c"]
+            if int(cnt) >= threshold:
+                cur = conn.execute(
+                    """
+                    UPDATE users SET status = 'disabled', updated_at = ?
+                    WHERE id = ? AND role != 'admin' AND status = 'active'
+                    """,
+                    (now, user_id),
+                )
+                auto_disabled = cur.rowcount == 1
+        conn.commit()
+
+    return {"id": log_id, "auto_disabled": auto_disabled}
+
+
+def list_moderation_logs(
+    *,
+    user_id: Optional[str] = None,
+    stage: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if user_id:
+        clauses.append("m.user_id = ?")
+        params.append(user_id)
+    if stage:
+        clauses.append("m.stage = ?")
+        params.append(stage)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    with _get_conn() as conn:
+        total = conn.execute(f"SELECT COUNT(*) AS cnt FROM moderation_logs m {where}", params).fetchone()["cnt"]
+        rows = conn.execute(
+            f"""
+            SELECT m.*, u.username, u.nickname
+            FROM moderation_logs m
+            LEFT JOIN users u ON m.user_id = u.id
+            {where}
+            ORDER BY m.created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, limit, offset],
+        ).fetchall()
+
+    return {
+        "total": total,
+        "items": [
+            {
+                "id": r["id"],
+                "user_id": r["user_id"],
+                "username": r["username"],
+                "nickname": r["nickname"],
+                "app_type": r["app_type"],
+                "stage": r["stage"],
+                "provider": r["provider"],
+                "decision": r["decision"],
+                "category": r["category"],
+                "reason": r["reason"],
+                "excerpt": r["excerpt"],
+                "task_id": r["task_id"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ],
     }

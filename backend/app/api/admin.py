@@ -14,15 +14,18 @@ from app.core.database import (
     delete_task_and_files,
     format_user_with_quota,
     get_admin_overview,
+    get_custom_blocked_words,
     get_quota_settings,
     get_user_by_id,
     get_user_by_username,
     list_ledger,
+    list_moderation_logs,
     list_redeem_codes,
     list_tasks,
     list_users,
     revoke_redeem_code,
     units_to_micro,
+    update_custom_blocked_words,
     update_quota_settings,
     update_user_fields,
 )
@@ -278,3 +281,28 @@ def admin_list_ledger(
         limit=limit,
         offset=offset,
     )
+
+
+class BlockedWordsUpdateRequest(BaseModel):
+    words: list[str] = Field(default_factory=list, max_length=2000)
+
+
+@router.get("/moderation/logs")
+def admin_list_moderation_logs(
+    user_id: Optional[str] = Query(None),
+    stage: Optional[Literal["input", "ai_output"]] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return list_moderation_logs(user_id=user_id, stage=stage, limit=limit, offset=offset)
+
+
+@router.get("/moderation/words")
+def admin_get_blocked_words():
+    return {"words": get_custom_blocked_words()}
+
+
+@router.put("/moderation/words")
+def admin_update_blocked_words(payload: BlockedWordsUpdateRequest):
+    words = update_custom_blocked_words(payload.words)
+    return {"words": words, "count": len(words)}

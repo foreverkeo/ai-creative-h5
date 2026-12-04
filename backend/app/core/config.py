@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     platform_api_key: str = ""
     cors_origins: str = ""
 
+    # 内容安全审核（音乐歌词 / 提示词合规管控）
+    # - content_moderation_provider: local | tencent_tms | off
+    content_moderation_provider: str = "local"
+    content_moderation_fail_closed: bool = True
+    tencent_tms_endpoint: str = "tms.tencentcloudapi.com"
+    tencent_tms_version: str = "2020-12-29"
+    tencent_tms_biz_type: str = ""
+    moderation_auto_ban_threshold: int = 5
+
     def get_cors_origins(self) -> list[str]:
         if self.cors_origins.strip():
             return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
