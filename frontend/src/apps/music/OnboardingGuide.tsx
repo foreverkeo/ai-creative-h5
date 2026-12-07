@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
 
 export interface GuideStep {
@@ -23,6 +23,10 @@ interface Rect {
 export default function OnboardingGuide({ open, steps, onClose }: OnboardingGuideProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 375,
+    height: typeof window !== 'undefined' ? window.innerHeight : 667,
+  }));
 
   useEffect(() => {
     if (!open) {
@@ -31,6 +35,7 @@ export default function OnboardingGuide({ open, steps, onClose }: OnboardingGuid
     }
 
     const updateRect = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
       const current = steps[stepIndex];
       if (!current) return;
       const el = document.querySelector(`[data-tour="${current.target}"]`) as HTMLElement | null;
@@ -64,24 +69,91 @@ export default function OnboardingGuide({ open, steps, onClose }: OnboardingGuid
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === steps.length - 1;
 
-  // 智能计算气泡卡片位置：目标在下半屏时卡片放上方，否则放下方
-  const placeAbove =
-    targetRect !== null &&
-    targetRect.top + targetRect.height + 190 > window.innerHeight &&
-    targetRect.top > 180;
+  const cardWidth = Math.min(viewport.width - 32, 360);
+  const cardEstHeight = 190;
+  const isDesktop = viewport.width >= 768;
 
-  const cardStyle = targetRect
-    ? placeAbove
-      ? {
-          bottom: `${Math.max(16, window.innerHeight - targetRect.top + 12)}px`,
-        }
-      : {
-          top: `${Math.min(window.innerHeight - 200, targetRect.top + targetRect.height + 12)}px`,
-        }
-    : undefined;
+  let cardStyle: CSSProperties;
+  if (!targetRect) {
+    cardStyle = {
+      width: `${cardWidth}px`,
+      left: '50%',
+      top: '50%',
+      transform: 'translate(-50%, -50%)',
+    };
+  } else if (isDesktop) {
+    const clampX = (x: number) => Math.max(16, Math.min(viewport.width - cardWidth - 16, x));
+    const clampY = (y: number) =>
+      Math.max(12, Math.min(Math.max(12, viewport.height - cardEstHeight - 12), y));
+    const centeredX = clampX(targetRect.left + targetRect.width / 2 - cardWidth / 2);
+
+    if (targetRect.top + targetRect.height + 12 + cardEstHeight <= viewport.height - 12) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: `${centeredX}px`,
+        top: `${targetRect.top + targetRect.height + 12}px`,
+      };
+    } else if (targetRect.top - 12 - cardEstHeight >= 12) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: `${centeredX}px`,
+        bottom: `${viewport.height - targetRect.top + 12}px`,
+      };
+    } else if (viewport.width - (targetRect.left + targetRect.width) >= cardWidth + 28) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: `${targetRect.left + targetRect.width + 16}px`,
+        top: `${clampY(targetRect.top + targetRect.height / 2 - cardEstHeight / 2)}px`,
+      };
+    } else if (targetRect.left >= cardWidth + 28) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: `${targetRect.left - cardWidth - 16}px`,
+        top: `${clampY(targetRect.top + targetRect.height / 2 - cardEstHeight / 2)}px`,
+      };
+    } else {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: `${centeredX}px`,
+        top: `${clampY(targetRect.top + 12)}px`,
+      };
+    }
+  } else {
+    const canPlaceBelow =
+      targetRect.top + targetRect.height + 12 + cardEstHeight <= viewport.height - 12;
+    const canPlaceAbove = targetRect.top - 12 - cardEstHeight >= 12;
+
+    if (canPlaceBelow) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        top: `${targetRect.top + targetRect.height + 12}px`,
+      };
+    } else if (canPlaceAbove) {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        bottom: `${viewport.height - targetRect.top + 12}px`,
+      };
+    } else {
+      cardStyle = {
+        width: `${cardWidth}px`,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        top: `${Math.max(12, Math.min(Math.max(12, viewport.height - cardEstHeight - 12), targetRect.top + 12))}px`,
+      };
+    }
+  }
 
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="新手引导">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="新手引导"
+    >
       {/* 遮罩层：有目标元素时用超大阴影挖空高亮框，无目标时全屏半透明蒙板 */}
       {targetRect ? (
         <div
@@ -100,9 +172,7 @@ export default function OnboardingGuide({ open, steps, onClose }: OnboardingGuid
 
       {/* 引导说明卡片 */}
       <div
-        className={`fixed left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-slate-900 border border-fuchsia-500/40 shadow-2xl p-4 space-y-3 z-10 ${
-          targetRect ? '' : 'top-1/2 -translate-y-1/2'
-        }`}
+        className="fixed rounded-2xl bg-slate-900 border border-fuchsia-500/40 shadow-2xl p-4 space-y-3 z-10"
         style={cardStyle}
       >
         <div className="flex items-center justify-between">

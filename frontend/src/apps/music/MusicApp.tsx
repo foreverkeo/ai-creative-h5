@@ -64,6 +64,7 @@ function readCodeFromUrl(): string {
 
 export default function MusicApp() {
   const [passCode, setPassCode] = useState<string>(() => readCodeFromUrl());
+  const [lockedByUrlCode] = useState<boolean>(() => Boolean(readCodeFromUrl()));
   const [codeInput, setCodeInput] = useState<string>(() => readCodeFromUrl());
   const [passInfo, setPassInfo] = useState<MusicPassInfo | null>(null);
   const [passLoading, setPassLoading] = useState(false);
@@ -224,7 +225,11 @@ export default function MusicApp() {
 
   const handleSubmit = async () => {
     if (!passCode || !passInfo || passInfo.status !== 'unused') {
-      setSubmitError('当前兑换码不可用，请核对或更换新兑换码');
+      setSubmitError(
+        lockedByUrlCode
+          ? '当前兑换码不可用，请确认链接是否有效或联系平台客服'
+          : '当前兑换码不可用，请核对或更换新兑换码',
+      );
       return;
     }
     if (!prompt.trim()) {
@@ -264,10 +269,10 @@ export default function MusicApp() {
   const retentionMonths = Math.max(1, Math.round(retentionDays / 30));
 
   return (
-    <div className="min-h-screen bg-slate-950 flex justify-center">
-      <div className="w-full max-w-md min-h-screen bg-slate-900 text-slate-100 flex flex-col shadow-2xl border-x border-slate-800/70">
+    <div className="min-h-[max(420px,100vh)] w-full bg-slate-950 flex justify-center overflow-x-hidden">
+      <div className="w-full max-w-[1440px] min-h-[max(420px,100vh)] bg-slate-900 text-slate-100 flex flex-col shadow-2xl md:border-x border-slate-800/70">
         {/* 顶部栏 */}
-        <header className="sticky top-0 z-20 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-2">
+        <header className="sticky top-0 z-20 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 md:px-6 py-2.5 md:py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-fuchsia-500 to-violet-500 flex items-center justify-center shadow-lg shadow-fuchsia-500/20 shrink-0">
               <Music className="w-4 h-4 text-white" />
@@ -298,9 +303,67 @@ export default function MusicApp() {
           </div>
         </header>
 
-        <main className="flex-1 px-4 py-4 pb-10 space-y-4">
+        <main className="flex-1 px-4 md:px-6 py-3 md:py-4 pb-6 md:pb-5 flex flex-col gap-3 md:gap-4">
           {/* 兑换码通道状态条 */}
-          {!passCode || showCodeSwitcher || passError ? (
+          {lockedByUrlCode ? (
+            passLoading && !passInfo ? (
+              <div className="rounded-2xl bg-slate-800/60 border border-slate-800 px-3.5 py-3 flex items-center gap-2 text-xs text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin text-fuchsia-400" />
+                <span>正在校验兑换码状态...</span>
+              </div>
+            ) : passError ? (
+              <div className="rounded-2xl bg-slate-800/70 border border-rose-500/30 px-3.5 py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
+                    <Ticket className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+                    <span className="font-mono text-slate-200 truncate">{passCode}</span>
+                  </div>
+                  <p className="text-[11px] text-rose-300 flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{passError}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={passLoading}
+                  onClick={() => loadPass(passCode)}
+                  className="shrink-0 text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-900 text-slate-200 border border-slate-700 hover:border-fuchsia-400 disabled:opacity-50 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${passLoading ? 'animate-spin' : ''}`} />
+                  <span>重试校验</span>
+                </button>
+              </div>
+            ) : passInfo ? (
+              <div className="rounded-2xl bg-slate-800/70 border border-slate-700/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium flex-wrap">
+                    <Ticket className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+                    <span className="font-mono text-slate-200">{passInfo.code}</span>
+                    {passInfo.status === 'unused' && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
+                        有效 · 可生成 1 首
+                      </span>
+                    )}
+                    {passInfo.status === 'in_use' && (
+                      <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 text-[10px]">
+                        正在创作中
+                      </span>
+                    )}
+                    {passInfo.status === 'used' && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px]">
+                        已核销 · 可回听下载
+                      </span>
+                    )}
+                    {(passInfo.status === 'revoked' || passInfo.status === 'expired') && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">
+                        {passInfo.status === 'expired' ? '已过期' : '已作废'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : null
+          ) : !passCode || showCodeSwitcher || passError ? (
             <section className="rounded-2xl bg-slate-800/70 border border-fuchsia-500/30 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white flex items-center gap-1.5">
@@ -393,202 +456,208 @@ export default function MusicApp() {
             </div>
           ) : null}
 
-          {/* 灵感输入区（仅保留灵感模式，生成约 3.5 分钟完整歌曲） */}
-          <section className="rounded-2xl bg-slate-800/40 border border-slate-800 p-3.5 space-y-3">
-            <div data-tour="prompt-area" className="space-y-2">
-              <label className="block space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-200">输入你的音乐灵感</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-slate-400">{prompt.length} / 500 字</span>
-                    <span className="text-[10px] text-fuchsia-300">自动作词编曲 · 约 3.5 分钟完整版</span>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5 flex-1 items-stretch">
+            <div className="md:col-span-6 lg:col-span-5 flex flex-col gap-3 min-w-0">
+              {/* 灵感输入区（仅保留灵感模式，生成约 3.5 分钟完整歌曲） */}
+              <section className="rounded-2xl bg-slate-800/40 border border-slate-800 p-3.5 space-y-3">
+                <div data-tour="prompt-area" className="space-y-2">
+                  <label className="block space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-200">输入你的音乐灵感</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-slate-400">{prompt.length} / 500 字</span>
+                        <span className="text-[10px] text-fuchsia-300">自动作词编曲 · 约 3.5 分钟完整版</span>
+                      </div>
+                    </div>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      placeholder="例如：雨夜咖啡馆的慵懒爵士抒情歌，温暖治愈"
+                      className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 disabled:opacity-60"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_PROMPTS.map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => setPrompt(sample)}
+                        className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50"
+                      >
+                        {sample}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <textarea
-                  rows={3}
-                  maxLength={500}
-                  disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="例如：雨夜咖啡馆的慵懒爵士抒情歌，温暖治愈"
-                  className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 disabled:opacity-60"
-                />
-              </label>
 
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_PROMPTS.map((sample) => (
-                  <button
-                    key={sample}
-                    type="button"
-                    onClick={() => setPrompt(sample)}
-                    className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50"
-                  >
-                    {sample}
-                  </button>
-                ))}
-              </div>
-            </div>
+                {/* 创作形式：带歌词人声 / 纯器乐伴奏 */}
+                <div data-tour="options-area" className="pt-2.5 border-t border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-200">创作形式</span>
+                    <span className="text-[10px] text-slate-400">
+                      {instrumental ? '仅生成纯器乐伴奏，不含人声歌词' : '将自动创作歌词并由人声演唱'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setInstrumental(false)}
+                      className={`py-2 rounded-lg text-xs transition-all ${
+                        !instrumental
+                          ? 'bg-fuchsia-500 text-white font-semibold shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      带歌词人声
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInstrumental(true)}
+                      className={`py-2 rounded-lg text-xs transition-all ${
+                        instrumental
+                          ? 'bg-fuchsia-500 text-white font-semibold shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      纯器乐伴奏
+                    </button>
+                  </div>
+                </div>
+              </section>
 
-            {/* 创作形式：带歌词人声 / 纯器乐伴奏 */}
-            <div data-tour="options-area" className="pt-2.5 border-t border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-200">创作形式</span>
-                <span className="text-[10px] text-slate-400">
-                  {instrumental ? '仅生成纯器乐伴奏，不含人声歌词' : '将自动创作歌词并由人声演唱'}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-700">
-                <button
-                  type="button"
-                  onClick={() => setInstrumental(false)}
-                  className={`py-2 rounded-lg text-xs transition-all ${
-                    !instrumental
-                      ? 'bg-fuchsia-500 text-white font-semibold shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  带歌词人声
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setInstrumental(true)}
-                  className={`py-2 rounded-lg text-xs transition-all ${
-                    instrumental
-                      ? 'bg-fuchsia-500 text-white font-semibold shadow'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  纯器乐伴奏
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {(submitError || pollError) && (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
-              {submitError || pollError}
-            </div>
-          )}
-
-          {/* 生成按钮 */}
-          <div data-tour="submit-btn" className="space-y-2">
-            <button
-              type="button"
-              disabled={!canCreate}
-              onClick={handleSubmit}
-              className="w-full py-3 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 transition-all bg-gradient-to-r from-fuchsia-500 to-violet-500 text-white shadow-lg shadow-fuchsia-500/25 disabled:opacity-40 disabled:shadow-none"
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{PROGRESS_STAGES[displayStageIndex]}</span>
-                </>
-              ) : passInfo?.status === 'used' ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>本兑换码已完成创作（1 码 1 首）</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>
-                    {instrumental ? '生成约 3.5 分钟纯器乐伴奏' : '生成约 3.5 分钟带歌词完整歌曲'}
-                  </span>
-                </>
+              {(submitError || pollError) && (
+                <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
+                  {submitError || pollError}
+                </div>
               )}
-            </button>
 
-            <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 flex items-start gap-2 text-[10.5px] text-amber-200/90 leading-relaxed">
-              <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
-              <span>
-                音乐素材保留 {retentionMonths} 个月，请生成后尽快下载保存。请勿输入违法违规或侵权内容，系统将自动进行合规审核。
-              </span>
+              {/* 生成按钮 */}
+              <div data-tour="submit-btn" className="space-y-2">
+                <button
+                  type="button"
+                  disabled={!canCreate}
+                  onClick={handleSubmit}
+                  className="w-full py-3 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 transition-all bg-gradient-to-r from-fuchsia-500 to-violet-500 text-white shadow-lg shadow-fuchsia-500/25 disabled:opacity-40 disabled:shadow-none"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{PROGRESS_STAGES[displayStageIndex]}</span>
+                    </>
+                  ) : passInfo?.status === 'used' ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>本兑换码已完成创作（1 码 1 首）</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {instrumental ? '生成约 3.5 分钟纯器乐伴奏' : '生成约 3.5 分钟带歌词完整歌曲'}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 flex items-start gap-2 text-[10.5px] text-amber-200/90 leading-relaxed">
+                  <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>
+                    音乐素材保留 {retentionMonths} 个月，请生成后尽快下载保存。请勿输入违法违规或侵权内容，系统将自动进行合规审核。
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-6 lg:col-span-7 flex flex-col gap-3 min-w-0">
+              {/* 平滑大概进度条（不展示任何模型名称或内部任务参数） */}
+              {isGenerating && (
+                <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-fuchsia-300 font-medium">{PROGRESS_STAGES[displayStageIndex]}</span>
+                    <span className="text-slate-300 font-medium">{displayProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-fuchsia-500 to-violet-400 transition-all duration-700"
+                      style={{ width: `${displayProgress}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    完整歌曲需要编曲与人声合成，大约需要 1 分钟左右，请保持页面开启
+                  </p>
+                </div>
+              )}
+
+              {/* 波形播放与下载区 */}
+              <section
+                data-tour="result-area"
+                className="flex-1 flex flex-col rounded-2xl bg-slate-800/60 border border-fuchsia-500/30 p-3.5 space-y-3"
+              >
+                {assetsPurged ? (
+                  <div className="py-5 text-center space-y-2">
+                    <Clock className="w-7 h-7 text-amber-300 mx-auto" />
+                    <p className="text-xs font-medium text-amber-200">该作品音频已超过 {retentionMonths} 个月保留期并自动清理</p>
+                    {currentTrack?.lyrics && (
+                      <pre className="max-h-56 md:max-h-64 overflow-y-auto text-left text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
+                        {currentTrack.lyrics}
+                      </pre>
+                    )}
+                  </div>
+                ) : currentTrack ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h2 className="text-xs font-semibold text-white truncate">{currentTrack.title}</h2>
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30 shrink-0">
+                            AI 生成内容
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-fuchsia-300/90 mt-0.5 truncate">{currentTrack.style_tags}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={currentTrack.preview_url}
+                          download={`${currentTrack.title}.mp3`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fuchsia-500 text-white text-[10px] font-medium shadow"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>导出 MP3</span>
+                        </a>
+                      </div>
+                    </div>
+
+                    <WaveformPlayer audioUrl={currentTrack.preview_url} />
+
+                    <p className="text-[10px] text-amber-200/85 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                      提示：音乐素材保留 {retentionMonths} 个月，请尽快点击右上角导出保存（微信内若无法直接下载，请点右上角「在浏览器打开」）。
+                    </p>
+
+                    {currentTrack.lyrics && (
+                      <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-3 space-y-1.5">
+                        <span className="text-[11px] font-medium text-slate-300 block">歌曲歌词</span>
+                        <pre className="max-h-56 md:max-h-64 overflow-y-auto text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed">
+                          {currentTrack.lyrics}
+                        </pre>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center py-6 text-center space-y-1.5">
+                    <Music className="w-6 h-6 text-slate-500 mx-auto" />
+                    <p className="text-xs font-medium text-slate-300">作品试听与下载区</p>
+                    <p className="text-[11px] text-slate-500 leading-relaxed max-w-sm">
+                      输入灵感并点击生成后，将在此展示完整歌曲波形、歌词并支持导出 MP3（素材保留 {retentionMonths} 个月）
+                    </p>
+                  </div>
+                )}
+              </section>
             </div>
           </div>
-
-          {/* 平滑大概进度条（不展示任何模型名称或内部任务参数） */}
-          {isGenerating && (
-            <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-fuchsia-300 font-medium">{PROGRESS_STAGES[displayStageIndex]}</span>
-                <span className="text-slate-300 font-medium">{displayProgress}%</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-fuchsia-500 to-violet-400 transition-all duration-700"
-                  style={{ width: `${displayProgress}%` }}
-                />
-              </div>
-              <p className="text-[10px] text-slate-400">
-                完整歌曲需要编曲与人声合成，大约需要 1 分钟左右，请保持页面开启
-              </p>
-            </div>
-          )}
-
-          {/* 波形播放与下载区 */}
-          <section
-            data-tour="result-area"
-            className="rounded-2xl bg-slate-800/60 border border-fuchsia-500/30 p-3.5 space-y-3"
-          >
-            {assetsPurged ? (
-              <div className="py-5 text-center space-y-2">
-                <Clock className="w-7 h-7 text-amber-300 mx-auto" />
-                <p className="text-xs font-medium text-amber-200">该作品音频已超过 {retentionMonths} 个月保留期并自动清理</p>
-                {currentTrack?.lyrics && (
-                  <pre className="text-left text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
-                    {currentTrack.lyrics}
-                  </pre>
-                )}
-              </div>
-            ) : currentTrack ? (
-              <>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <h2 className="text-xs font-semibold text-white truncate">{currentTrack.title}</h2>
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30 shrink-0">
-                        AI 生成内容
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-fuchsia-300/90 mt-0.5 truncate">{currentTrack.style_tags}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <a
-                      href={currentTrack.preview_url}
-                      download={`${currentTrack.title}.mp3`}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fuchsia-500 text-white text-[10px] font-medium shadow"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>导出 MP3</span>
-                    </a>
-                  </div>
-                </div>
-
-                <WaveformPlayer audioUrl={currentTrack.preview_url} />
-
-                <p className="text-[10px] text-amber-200/85 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-relaxed">
-                  提示：音乐素材保留 {retentionMonths} 个月，请尽快点击右上角导出保存（微信内若无法直接下载，请点右上角「在浏览器打开」）。
-                </p>
-
-                {currentTrack.lyrics && (
-                  <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-3 space-y-1.5">
-                    <span className="text-[11px] font-medium text-slate-300 block">歌曲歌词</span>
-                    <pre className="text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed">
-                      {currentTrack.lyrics}
-                    </pre>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div className="py-6 text-center space-y-1.5">
-                <Music className="w-6 h-6 text-slate-500 mx-auto" />
-                <p className="text-xs font-medium text-slate-300">作品试听与下载区</p>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  输入灵感并点击生成后，将在此展示完整歌曲波形、歌词并支持导出 MP3（素材保留 {retentionMonths} 个月）
-                </p>
-              </div>
-            )}
-          </section>
         </main>
       </div>
 
