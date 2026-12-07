@@ -23,6 +23,12 @@ const QUICK_PROMPTS = [
   '雨夜咖啡馆的慵懒爵士抒情歌',
   '夏日海边微风的治愈系民谣歌曲',
   '霓虹街头的动感赛博流行歌曲',
+  '烟雨江南古镇的国风笛箫抒情曲',
+  '深夜独自开车听的复古合成器流行',
+  '毕业季校园操场的温暖青春摇滚',
+  '晨光书房伴读的轻柔钢琴 Lo-Fi',
+  '史诗感星际航行的交响电影配乐',
+  '周末市集漫步的轻快甜美原声流行',
 ];
 
 const ONBOARDING_STORAGE_KEY = 'music_onboarding_v1_done';
@@ -470,7 +476,7 @@ export default function MusicApp() {
                       </div>
                     </div>
                     <textarea
-                      rows={3}
+                      rows={4}
                       maxLength={500}
                       disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
                       value={prompt}
@@ -480,17 +486,20 @@ export default function MusicApp() {
                     />
                   </label>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_PROMPTS.map((sample) => (
-                      <button
-                        key={sample}
-                        type="button"
-                        onClick={() => setPrompt(sample)}
-                        className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50"
-                      >
-                        {sample}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5">
+                    <span className="text-[10.5px] text-slate-400 block">灵感示例（点击一键填入）</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_PROMPTS.map((sample) => (
+                        <button
+                          key={sample}
+                          type="button"
+                          onClick={() => setPrompt(sample)}
+                          className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50"
+                        >
+                          {sample}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -570,6 +579,34 @@ export default function MusicApp() {
                   </span>
                 </div>
               </div>
+
+              {/* 创作灵感小贴士：充实左侧底部空间 */}
+              <div className="flex-1 flex flex-col justify-between rounded-2xl bg-slate-800/35 border border-slate-800/90 p-3.5 space-y-2.5">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                    <Sparkles className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+                    <span>创作灵感小贴士</span>
+                  </div>
+                  <ul className="space-y-1.5 text-[11px] text-slate-400 leading-relaxed">
+                    <li>
+                      <span className="text-slate-200 font-medium">描述公式：</span>
+                      「场景 + 情绪 + 曲风/乐器」，例如「秋日落叶公园的温暖木吉他民谣」或「燃系开场电子摇滚」。
+                    </li>
+                    <li>
+                      <span className="text-slate-200 font-medium">人声与伴奏：</span>
+                      想要完整唱词选「带歌词人声」；视频配乐或背景伴奏选「纯器乐伴奏」。
+                    </li>
+                    <li>
+                      <span className="text-slate-200 font-medium">完整编曲：</span>
+                      每次生成约 3.5 分钟完整歌曲（含前奏、主歌、副歌与尾声），预计耗时约 1 分钟。
+                    </li>
+                    <li>
+                      <span className="text-slate-200 font-medium">回听与保存：</span>
+                      生成后可通过当前链接随时回听与导出 MP3，建议尽快下载本地留存。
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </div>
 
             <div className="md:col-span-6 lg:col-span-7 flex flex-col gap-3 min-w-0">
@@ -602,7 +639,7 @@ export default function MusicApp() {
                     <Clock className="w-7 h-7 text-amber-300 mx-auto" />
                     <p className="text-xs font-medium text-amber-200">该作品音频已超过 {retentionMonths} 个月保留期并自动清理</p>
                     {currentTrack?.lyrics && (
-                      <pre className="max-h-56 md:max-h-64 overflow-y-auto text-left text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
+                      <pre className="text-left text-xs text-slate-300/90 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
                         {currentTrack.lyrics}
                       </pre>
                     )}
@@ -638,9 +675,9 @@ export default function MusicApp() {
                     </p>
 
                     {currentTrack.lyrics && (
-                      <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-3 space-y-1.5">
+                      <div className="flex-1 flex flex-col rounded-xl bg-slate-900/80 border border-slate-800 p-3.5 space-y-2">
                         <span className="text-[11px] font-medium text-slate-300 block">歌曲歌词</span>
-                        <pre className="max-h-56 md:max-h-64 overflow-y-auto text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed">
+                        <pre className="text-xs text-slate-300/90 whitespace-pre-wrap font-sans leading-relaxed">
                           {currentTrack.lyrics}
                         </pre>
                       </div>
