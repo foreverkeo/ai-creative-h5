@@ -36,7 +36,7 @@ class MusicTaskRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=40, description="单曲兑换码")
     prompt: str = Field("", description="一句话创作灵感描述")
     instrumental: bool = Field(False, description="是否生成纯器乐")
-    audio_format: Literal["mp3", "wav"] = Field("mp3", description="音频输出格式：mp3 或 wav")
+    audio_format: Literal["mp3"] = Field("mp3", description="固定输出 MP3 格式")
     title: Optional[str] = Field(None, description="可选作品标题")
 
 
@@ -105,7 +105,7 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str, code: s
                 instrumental=req.instrumental,
                 output_dir=output_dir,
                 model_override="lyria-3.5",
-                audio_format=req.audio_format,
+                audio_format="mp3",
                 on_progress=on_progress,
             )
             if lyria_lyrics:
@@ -160,14 +160,9 @@ def _run_music_pipeline(task_id: str, req: MusicTaskRequest, title: str, code: s
             has_mp3 = _try_transcode_mp3(wav_path, mp3_path)
             time.sleep(0.6)
 
-            if req.audio_format == "wav":
-                preview_url = f"/api/v1/files/{wav_rel}"
-                lossless_url = preview_url
-                preview_format = "wav"
-            else:
-                preview_url = f"/api/v1/files/{mp3_rel}" if has_mp3 else f"/api/v1/files/{wav_rel}"
-                lossless_url = f"/api/v1/files/{wav_rel}"
-                preview_format = "mp3" if has_mp3 else "wav"
+            preview_url = f"/api/v1/files/{mp3_rel}" if has_mp3 else f"/api/v1/files/{wav_rel}"
+            lossless_url = preview_url
+            preview_format = "mp3" if has_mp3 else "wav"
 
         update_task(
             task_id,
@@ -266,7 +261,7 @@ def create_music_task(
             "mode": "simple",
             "prompt": payload.prompt.strip(),
             "instrumental": payload.instrumental,
-            "audio_format": payload.audio_format,
+            "audio_format": "mp3",
             "sub_type": sub_type,
         },
         stage_label="正在解析创作灵感...",

@@ -83,8 +83,8 @@ export default function AppIntroModal({ open, app, quotaRules, onClose }: AppInt
           },
           {
             icon: AudioLines,
-            title: '波形试听与无损下载',
-            desc: '支持完整歌曲输出，可视化波形拖拽定位并导出 MP3 / WAV 音频。',
+            title: '波形试听与 MP3 导出',
+            desc: '支持完整歌曲输出，可视化波形拖拽定位并导出 MP3 音频。',
           },
         ],
       };

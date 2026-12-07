@@ -104,7 +104,7 @@ export default function App() {
               <div>
                 <h2 className="text-base font-semibold text-white">应用 2：音织 · AI 音乐工坊</h2>
                 <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                  支持兑换码直达免登录使用（一码一曲）。输入一句话灵感即可生成约 3.5 分钟完整歌曲，支持可视化波形试听与 MP3 / WAV 导出。
+                  支持兑换码直达免登录使用（一码一曲）。输入一句话灵感即可生成约 3.5 分钟完整歌曲，支持可视化波形试听与 MP3 导出。
                 </p>
               </div>
             </div>

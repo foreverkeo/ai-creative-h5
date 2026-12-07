@@ -35,8 +35,8 @@ const GUIDE_STEPS: GuideStep[] = [
   },
   {
     target: 'options-area',
-    title: '第二步：选择音频格式与人声',
-    description: '按需选择导出格式（MP3 轻量 / WAV 无损），也可以开启「纯器乐」仅生成纯音乐伴奏；默认生成约 3.5 分钟完整带歌词歌曲。',
+    title: '第二步：选择人声或纯器乐',
+    description: '默认生成约 3.5 分钟完整带歌词人声歌曲；如需纯伴奏，可在此开启「纯器乐」开关。',
   },
   {
     target: 'submit-btn',
@@ -46,7 +46,7 @@ const GUIDE_STEPS: GuideStep[] = [
   {
     target: 'result-area',
     title: '第四步：试听与下载保存',
-    description: '生成完成后可在此拖拽波形试听、查看歌词并导出 MP3 / WAV 音频。注意：音乐素材仅保留 6 个月，请生成后尽快下载保存。',
+    description: '生成完成后可在此拖拽波形试听、查看歌词并导出 MP3 音频。注意：音乐素材仅保留 6 个月，请生成后尽快下载保存。',
   },
 ];
 
@@ -74,7 +74,6 @@ export default function MusicApp() {
   const [guideOpen, setGuideOpen] = useState(false);
 
   const [prompt, setPrompt] = useState('雨夜咖啡馆的慵懒爵士抒情歌');
-  const [audioFormat, setAudioFormat] = useState<'mp3' | 'wav'>('mp3');
   const [instrumental, setInstrumental] = useState(false);
 
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -243,7 +242,7 @@ export default function MusicApp() {
           code: passCode,
           prompt: prompt.trim(),
           instrumental,
-          audio_format: audioFormat,
+          audio_format: 'mp3',
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -398,12 +397,16 @@ export default function MusicApp() {
           <section className="rounded-2xl bg-slate-800/40 border border-slate-800 p-3.5 space-y-3">
             <div data-tour="prompt-area" className="space-y-2">
               <label className="block space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-200">输入你的音乐灵感</span>
-                  <span className="text-[10px] text-fuchsia-300">自动作词编曲 · 约 3.5 分钟完整版</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-slate-400">{prompt.length} / 500 字</span>
+                    <span className="text-[10px] text-fuchsia-300">自动作词编曲 · 约 3.5 分钟完整版</span>
+                  </div>
                 </div>
                 <textarea
                   rows={3}
+                  maxLength={500}
                   disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
@@ -426,32 +429,8 @@ export default function MusicApp() {
               </div>
             </div>
 
-            {/* 音频格式与纯器乐开关 */}
-            <div data-tour="options-area" className="pt-2.5 border-t border-slate-800 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-300">导出音频格式</span>
-                <div className="inline-flex rounded-xl bg-slate-900 p-0.5 border border-slate-700 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setAudioFormat('mp3')}
-                    className={`px-2.5 py-1 rounded-lg transition-colors ${
-                      audioFormat === 'mp3' ? 'bg-fuchsia-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    MP3（轻量）
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAudioFormat('wav')}
-                    className={`px-2.5 py-1 rounded-lg transition-colors ${
-                      audioFormat === 'wav' ? 'bg-fuchsia-500 text-white' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    WAV（无损）
-                  </button>
-                </div>
-              </div>
-
+            {/* 纯器乐开关 */}
+            <div data-tour="options-area" className="pt-2.5 border-t border-slate-800">
               <label className="flex items-center justify-between pt-0.5 cursor-pointer gap-2">
                 <div>
                   <span className="text-xs font-medium text-slate-200">纯器乐（纯音乐）</span>
@@ -555,14 +534,12 @@ export default function MusicApp() {
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <a
-                      href={currentTrack.lossless_url}
-                      download={`${currentTrack.title}.${currentTrack.preview_format || 'mp3'}`}
+                      href={currentTrack.preview_url}
+                      download={`${currentTrack.title}.mp3`}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-fuchsia-500 text-white text-[10px] font-medium shadow"
                     >
                       <Download className="w-3 h-3" />
-                      <span>
-                        {currentTrack.preview_format === 'wav' ? '导出 WAV' : '导出 MP3'}
-                      </span>
+                      <span>导出 MP3</span>
                     </a>
                   </div>
                 </div>
@@ -587,7 +564,7 @@ export default function MusicApp() {
                 <Music className="w-6 h-6 text-slate-500 mx-auto" />
                 <p className="text-xs font-medium text-slate-300">作品试听与下载区</p>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  输入灵感并点击生成后，将在此展示完整歌曲波形、歌词并支持导出 MP3 / WAV（素材保留 {retentionMonths} 个月）
+                  输入灵感并点击生成后，将在此展示完整歌曲波形、歌词并支持导出 MP3（素材保留 {retentionMonths} 个月）
                 </p>
               </div>
             )}

@@ -111,9 +111,6 @@ def generate_with_google_lyria(
         "model": model_id,
         "input": full_input,
     }
-    # 支持通过 response_format 请求无损 WAV
-    if audio_format == "wav" and model_id == "lyria-3.5":
-        body["response_format"] = {"type": "audio", "mime_type": "audio/wav"}
 
     with httpx.Client(timeout=240.0) as client:
         resp = client.post(url, headers=headers, json=body)
