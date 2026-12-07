@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -32,6 +32,8 @@ const QUICK_PROMPTS = [
   '周末市集漫步的轻快甜美原声流行',
 ];
 
+const DEFAULT_PROMPT = '雨夜咖啡馆的慵懒爵士抒情歌';
+const MAX_PROMPT_LENGTH = 500;
 const ONBOARDING_STORAGE_KEY = 'music_onboarding_v1_done';
 const LAST_CODE_STORAGE_KEY = 'music_last_code_v1';
 const PASS_CACHE_STORAGE_KEY = 'music_pass_cache_v1';
@@ -99,6 +101,47 @@ function getFreshCachedTaskId(code: string): string | null {
   return cached.task_id;
 }
 
+function removeCachedPassState(code: string): void {
+  if (!code) return;
+  try {
+    const map = readPassCacheMap();
+    if (!(code in map)) return;
+    delete map[code];
+    localStorage.setItem(PASS_CACHE_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 忽略本地存储异常
+  }
+}
+
+function PassStatusBadge({ status }: { status: MusicPassInfo['status'] }) {
+  if (status === 'unused') {
+    return (
+      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
+        有效 · 可生成 1 首
+      </span>
+    );
+  }
+  if (status === 'in_use') {
+    return (
+      <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 text-[10px]">
+        正在创作中
+      </span>
+    );
+  }
+  if (status === 'used') {
+    return (
+      <span className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px]">
+        已核销 · 可回听下载
+      </span>
+    );
+  }
+  return (
+    <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">
+      {status === 'expired' ? '已过期' : '已作废'}
+    </span>
+  );
+}
+
 const GUIDE_STEPS: GuideStep[] = [
   {
     target: 'prompt-area',
@@ -146,7 +189,7 @@ export default function MusicApp() {
   const [introModalOpen, setIntroModalOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const [prompt, setPrompt] = useState('雨夜咖啡馆的慵懒爵士抒情歌');
+  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
   const [instrumental, setInstrumental] = useState(false);
 
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -154,6 +197,8 @@ export default function MusicApp() {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [currentTrack, setCurrentTrack] = useState<MusicResult | null>(null);
   const [assetsPurged, setAssetsPurged] = useState(false);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>({
     currentTime: 0,
     duration: 0,
@@ -164,7 +209,13 @@ export default function MusicApp() {
   useEffect(() => {
     setPlayback({ currentTime: 0, duration: 0, isPlaying: false });
     setSeekRequest(null);
-  }, [currentTrack?.preview_url]);
+  }, [currentTrack, passInfo?.task_id]);
+
+  useEffect(() => {
+    return () => {
+      loadAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!lockedByUrlCode && passCode) {
@@ -173,10 +224,9 @@ export default function MusicApp() {
   }, [lockedByUrlCode, passCode]);
 
   useEffect(() => {
-    if (!passCode) return;
-    if (passInfo && passInfo.status !== 'unused') return;
+    if (!passCode || passInfo?.status !== 'unused') return;
     upsertCachedPassState(passCode, { prompt, instrumental });
-  }, [passCode, passInfo, prompt, instrumental]);
+  }, [passCode, passInfo?.status, prompt, instrumental]);
 
   // 客户端平滑进度估算（完全隐藏底层模型名称与技术细节）
   const [displayProgress, setDisplayProgress] = useState(0);
@@ -184,7 +234,12 @@ export default function MusicApp() {
 
   const loadPass = useCallback(async (targetCode: string) => {
     const cleaned = targetCode.trim().toUpperCase();
+    const seq = ++loadSeqRef.current;
+    loadAbortRef.current?.abort();
+
     if (!cleaned) {
+      loadAbortRef.current = null;
+      setPassLoading(false);
       setPassInfo(null);
       setPassError(null);
       setActiveTaskId(null);
@@ -193,11 +248,18 @@ export default function MusicApp() {
       return;
     }
 
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+
     setPassLoading(true);
     setPassError(null);
     try {
-      const res = await fetch(`/api/v1/music/pass/${encodeURIComponent(cleaned)}`);
+      const res = await fetch(`/api/v1/music/pass/${encodeURIComponent(cleaned)}`, {
+        signal: controller.signal,
+      });
       const data = await res.json().catch(() => ({}));
+      if (seq !== loadSeqRef.current) return;
+
       if (!res.ok) {
         setPassInfo(null);
         setActiveTaskId(null);
@@ -216,7 +278,6 @@ export default function MusicApp() {
         if (info.task.status === 'succeeded' && info.task.result) {
           setCurrentTrack(info.task.result);
           setActiveTaskId(null);
-          upsertCachedPassState(cleaned, { task_id: null });
         } else if (
           info.status === 'in_use' &&
           info.task.status !== 'failed' &&
@@ -237,19 +298,25 @@ export default function MusicApp() {
           setActiveTaskId(getFreshCachedTaskId(cleaned));
         } else {
           setActiveTaskId(null);
-          if (info.status === 'unused' || info.status === 'used') {
+          if (info.status === 'unused') {
             upsertCachedPassState(cleaned, { task_id: null });
           }
         }
       }
 
-      if (info.status === 'unused') {
+      if (info.status === 'used' || info.status === 'revoked' || info.status === 'expired') {
+        removeCachedPassState(cleaned);
+      } else if (info.status === 'unused') {
         const cached = getCachedPassState(cleaned);
         if (cached?.prompt && cached.prompt.trim()) {
           setPrompt(cached.prompt);
+        } else {
+          setPrompt(DEFAULT_PROMPT);
         }
         if (typeof cached?.instrumental === 'boolean') {
           setInstrumental(cached.instrumental);
+        } else {
+          setInstrumental(false);
         }
       }
 
@@ -259,14 +326,19 @@ export default function MusicApp() {
       ) {
         setGuideOpen(true);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (seq !== loadSeqRef.current) return;
+
       const cachedTaskId = getFreshCachedTaskId(cleaned);
       if (cachedTaskId) {
         setActiveTaskId(cachedTaskId);
       }
       setPassError('网络异常，暂时无法校验兑换码，请稍后重试');
     } finally {
-      setPassLoading(false);
+      if (seq === loadSeqRef.current) {
+        setPassLoading(false);
+      }
     }
   }, []);
 
@@ -282,16 +354,20 @@ export default function MusicApp() {
     queryString: passCode ? `?code=${encodeURIComponent(passCode)}` : '',
     intervalMs: 2500,
     onSuccess: (completed) => {
+      if (activeTaskId && completed.task_id !== activeTaskId) return;
+      if (completed.redeem_code && completed.redeem_code.toUpperCase() !== passCode) return;
       if (completed.result) {
         setCurrentTrack(completed.result);
       }
       setAssetsPurged(Boolean(completed.assets_purged));
       setDisplayProgress(100);
-      upsertCachedPassState(passCode, { task_id: null });
+      removeCachedPassState(passCode);
       loadPass(passCode);
     },
-    onFail: () => {
-      // 失败后后端已自动释放兑换码，刷新状态以便用户重试
+    onFail: (failed) => {
+      if (activeTaskId && failed.task_id !== activeTaskId) return;
+      if (failed.redeem_code && failed.redeem_code.toUpperCase() !== passCode) return;
+      // 失败后后端已自动释放兑换码，仅清理 task_id 保留草稿并刷新状态
       upsertCachedPassState(passCode, { task_id: null });
       loadPass(passCode);
     },
@@ -338,7 +414,18 @@ export default function MusicApp() {
     url.searchParams.set('code', cleaned);
     window.history.replaceState({}, '', url.toString());
     setSubmitError(null);
-    setPassCode(cleaned);
+    setPassError(null);
+    setActiveTaskId(null);
+    setCurrentTrack(null);
+    setAssetsPurged(false);
+    setPassInfo(null);
+    setPrompt(DEFAULT_PROMPT);
+    setInstrumental(false);
+    if (cleaned === passCode) {
+      loadPass(cleaned);
+    } else {
+      setPassCode(cleaned);
+    }
   };
 
   const handleCloseGuide = () => {
@@ -357,6 +444,10 @@ export default function MusicApp() {
     }
     if (!prompt.trim()) {
       setSubmitError('请输入你想要的歌曲灵感或场景描述');
+      return;
+    }
+    if (prompt.length > MAX_PROMPT_LENGTH) {
+      setSubmitError(`创作灵感最多 ${MAX_PROMPT_LENGTH} 字，当前已超出 ${prompt.length - MAX_PROMPT_LENGTH} 字`);
       return;
     }
 
@@ -392,7 +483,10 @@ export default function MusicApp() {
     }
   };
 
+  const promptTooLong = prompt.length > MAX_PROMPT_LENGTH;
   const canCreate = Boolean(passInfo && passInfo.status === 'unused') && !isGenerating;
+  const isInputLocked = !canCreate;
+  const canSubmit = canCreate && !promptTooLong;
   const retentionDays = passInfo?.retention_days ?? 180;
   const retentionMonths = Math.max(1, Math.round(retentionDays / 30));
 
@@ -467,26 +561,7 @@ export default function MusicApp() {
                   <div className="flex items-center gap-1.5 text-[11px] font-medium flex-wrap">
                     <Ticket className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
                     <span className="font-mono text-slate-200">{passInfo.code}</span>
-                    {passInfo.status === 'unused' && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
-                        有效 · 可生成 1 首
-                      </span>
-                    )}
-                    {passInfo.status === 'in_use' && (
-                      <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 text-[10px]">
-                        正在创作中
-                      </span>
-                    )}
-                    {passInfo.status === 'used' && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px]">
-                        已核销 · 可回听下载
-                      </span>
-                    )}
-                    {(passInfo.status === 'revoked' || passInfo.status === 'expired') && (
-                      <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">
-                        {passInfo.status === 'expired' ? '已过期' : '已作废'}
-                      </span>
-                    )}
+                    <PassStatusBadge status={passInfo.status} />
                   </div>
                 </div>
               </div>
@@ -548,26 +623,7 @@ export default function MusicApp() {
                 <div className="flex items-center gap-1.5 text-[11px] font-medium">
                   <Ticket className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
                   <span className="font-mono text-slate-200">{passInfo.code}</span>
-                  {passInfo.status === 'unused' && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
-                      有效 · 可生成 1 首
-                    </span>
-                  )}
-                  {passInfo.status === 'in_use' && (
-                    <span className="px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-300 text-[10px]">
-                      正在创作中
-                    </span>
-                  )}
-                  {passInfo.status === 'used' && (
-                    <span className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px]">
-                      已核销 · 可回听下载
-                    </span>
-                  )}
-                  {(passInfo.status === 'revoked' || passInfo.status === 'expired') && (
-                    <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">
-                      {passInfo.status === 'expired' ? '已过期' : '已作废'}
-                    </span>
-                  )}
+                  <PassStatusBadge status={passInfo.status} />
                 </div>
               </div>
               <button
@@ -593,20 +649,30 @@ export default function MusicApp() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-slate-200">输入你的音乐灵感</span>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-slate-400">{prompt.length} / 500 字</span>
+                        <span
+                          className={`text-[10px] ${
+                            promptTooLong ? 'text-rose-400 font-medium' : 'text-slate-400'
+                          }`}
+                        >
+                          {prompt.length} / {MAX_PROMPT_LENGTH} 字
+                        </span>
                         <span className="text-[10px] text-fuchsia-300">自动作词编曲 · 约 3.5 分钟完整版</span>
                       </div>
                     </div>
                     <textarea
                       rows={4}
-                      maxLength={500}
-                      disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
+                      disabled={isInputLocked}
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
                       placeholder="例如：雨夜咖啡馆的慵懒爵士抒情歌，温暖治愈"
-                      className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 disabled:opacity-60"
+                      className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                   </label>
+                  {promptTooLong && (
+                    <p className="text-[11px] text-rose-400">
+                      已超出 {prompt.length - MAX_PROMPT_LENGTH} 字，请精简至 {MAX_PROMPT_LENGTH} 字以内后再生成
+                    </p>
+                  )}
 
                   <div className="space-y-1.5">
                     <span className="text-[10.5px] text-slate-400 block">灵感示例（点击一键填入）</span>
@@ -615,8 +681,9 @@ export default function MusicApp() {
                         <button
                           key={sample}
                           type="button"
+                          disabled={isInputLocked}
                           onClick={() => setPrompt(sample)}
-                          className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50"
+                          className="text-[10px] px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 hover:border-fuchsia-400/50 disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           {sample}
                         </button>
@@ -636,8 +703,9 @@ export default function MusicApp() {
                   <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-700">
                     <button
                       type="button"
+                      disabled={isInputLocked}
                       onClick={() => setInstrumental(false)}
-                      className={`py-2 rounded-lg text-xs transition-all ${
+                      className={`py-2 rounded-lg text-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                         !instrumental
                           ? 'bg-fuchsia-500 text-white font-semibold shadow'
                           : 'text-slate-400 hover:text-slate-200'
@@ -647,8 +715,9 @@ export default function MusicApp() {
                     </button>
                     <button
                       type="button"
+                      disabled={isInputLocked}
                       onClick={() => setInstrumental(true)}
-                      className={`py-2 rounded-lg text-xs transition-all ${
+                      className={`py-2 rounded-lg text-xs transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                         instrumental
                           ? 'bg-fuchsia-500 text-white font-semibold shadow'
                           : 'text-slate-400 hover:text-slate-200'
@@ -670,7 +739,7 @@ export default function MusicApp() {
               <div data-tour="submit-btn" className="space-y-2">
                 <button
                   type="button"
-                  disabled={!canCreate}
+                  disabled={!canSubmit}
                   onClick={handleSubmit}
                   className="w-full py-3 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2 transition-all bg-gradient-to-r from-fuchsia-500 to-violet-500 text-white shadow-lg shadow-fuchsia-500/25 disabled:opacity-40 disabled:shadow-none"
                 >
