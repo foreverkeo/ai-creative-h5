@@ -1,9 +1,7 @@
-import hmac
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 
-from app.core.config import settings
 from app.core.database import get_user_by_id
 from app.core.security import decode_access_token
 
@@ -34,16 +32,3 @@ def require_admin(current_user: dict[str, Any] = Depends(get_current_user)) -> d
     if current_user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
     return current_user
-
-
-def verify_platform_key(request: Request) -> None:
-    """校验第三方算力平台上架对接密钥（X-Platform-Key）。"""
-    configured = settings.platform_api_key.strip()
-    if not configured:
-        raise HTTPException(
-            status_code=503,
-            detail="平台对接密钥 PLATFORM_API_KEY 尚未配置，请先在 backend/.env 中设置",
-        )
-    provided = request.headers.get("X-Platform-Key", "").strip()
-    if not provided or not hmac.compare_digest(provided, configured):
-        raise HTTPException(status_code=401, detail="无效的平台对接密钥")

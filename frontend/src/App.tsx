@@ -121,7 +121,7 @@ export default function App() {
                   <div>
                     <h2 className="text-sm font-semibold text-white">运营管理后台</h2>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      账户管理 · 份数配额设置 · 卡密生成 · 作品数据清理
+                      总览仪表盘 · 兑换码管理 · 作品与数据清理
                     </p>
                   </div>
                 </div>

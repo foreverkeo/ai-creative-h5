@@ -48,10 +48,6 @@ export interface UserProfile {
   last_login_at: string | null;
 }
 
-export interface AdminUserRecord extends UserProfile {
-  task_count: number;
-}
-
 export interface QuotaLedgerItem {
   id: string;
   user_id: string;

@@ -294,25 +294,6 @@ def get_quota_settings(conn: Optional[sqlite3.Connection] = None) -> dict[str, A
     return _parse_quota_settings({r["key"]: r["value"] for r in rows})
 
 
-def update_quota_settings(updates: dict[str, Any]) -> dict[str, Any]:
-    now = _now_iso()
-    with _get_conn() as conn:
-        for key, val in updates.items():
-            if key not in DEFAULT_QUOTA_SETTINGS:
-                continue
-            str_val = "true" if val is True else ("false" if val is False else str(val))
-            conn.execute(
-                """
-                INSERT INTO system_settings (key, value, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-                """,
-                (key, str_val, now),
-            )
-        conn.commit()
-    return get_quota_settings()
-
-
 # ==================== 用户管理 ====================
 
 def format_user_with_quota(
@@ -353,14 +334,6 @@ def get_user_by_id(user_id: str) -> Optional[dict[str, Any]]:
 def get_user_by_username(username: str) -> Optional[dict[str, Any]]:
     with _get_conn() as conn:
         row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-    return dict(row) if row else None
-
-
-def get_user_by_external_uid(ext_uid: str) -> Optional[dict[str, Any]]:
-    with _get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE external_platform_uid = ?", (ext_uid,)
-        ).fetchone()
     return dict(row) if row else None
 
 
@@ -442,35 +415,6 @@ def create_user(
     return get_user_by_id(user_id)  # type: ignore[return-value]
 
 
-def find_or_create_platform_user(
-    external_uid: str,
-    username: Optional[str] = None,
-    nickname: Optional[str] = None,
-) -> dict[str, Any]:
-    existing = get_user_by_external_uid(external_uid)
-    if existing:
-        return existing
-
-    qs = get_quota_settings()
-    base_name = (username or f"suanli_{external_uid}").strip()[:32]
-    candidate = base_name
-    suffix = 1
-    while get_user_by_username(candidate) is not None:
-        candidate = f"{base_name[:26]}_{suffix}"
-        suffix += 1
-
-    return create_user(
-        username=candidate,
-        password=secrets.token_urlsafe(18),
-        nickname=(nickname or base_name).strip(),
-        external_platform_uid=external_uid,
-        initial_3d_units=qs["register_bonus_3d_units"],
-        initial_music_units=qs["register_bonus_music_units"],
-        bonus_action="register_bonus",
-        bonus_remark="平台首次同步赠送体验份数",
-    )
-
-
 def update_user_last_login(user_id: str) -> None:
     now = _now_iso()
     with _get_conn() as conn:
@@ -515,37 +459,6 @@ def update_user_fields(
         conn.execute(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", values)
         conn.commit()
     return get_user_by_id(user_id)
-
-
-def list_users(q: Optional[str] = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
-    qs = get_quota_settings()
-    where = ""
-    params: list[Any] = []
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        where = "WHERE u.username LIKE ? OR u.nickname LIKE ? OR u.phone LIKE ?"
-        params.extend([like, like, like])
-
-    with _get_conn() as conn:
-        total = conn.execute(f"SELECT COUNT(*) AS cnt FROM users u {where}", params).fetchone()["cnt"]
-        rows = conn.execute(
-            f"""
-            SELECT u.*,
-                (SELECT COUNT(*) FROM tasks t WHERE t.user_id = u.id AND t.deleted = 0) AS task_count
-            FROM users u
-            {where}
-            ORDER BY u.created_at DESC
-            LIMIT ? OFFSET ?
-            """,
-            [*params, limit, offset],
-        ).fetchall()
-
-    items = []
-    for r in rows:
-        item = format_user_with_quota(r, qs)
-        item["task_count"] = r["task_count"]
-        items.append(item)
-    return {"total": total, "items": items}
 
 
 # ==================== 份数扣减、退还、充值与流水 ====================
@@ -696,77 +609,6 @@ def refund_task_quota(task_id: str, reason: str = "任务生成失败自动退�
         )
         conn.execute("COMMIT")
         return True
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    finally:
-        conn.close()
-
-
-def adjust_user_units(
-    *,
-    user_id: str,
-    app_type: str,
-    delta_micro: int,
-    action: str,
-    remark: str,
-    operator_id: Optional[str] = None,
-    ref_no: Optional[str] = None,
-) -> dict[str, Any]:
-    """人工调账或平台购买发份（支持 ref_no 幂等去重）。"""
-    col = _wallet_column(app_type)
-    now = _now_iso()
-    conn = _get_conn(manual_tx=True)
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        if ref_no:
-            dup = conn.execute("SELECT id FROM quota_ledger WHERE ref_no = ?", (ref_no,)).fetchone()
-            if dup:
-                user_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-                qs = get_quota_settings(conn)
-                conn.execute("ROLLBACK")
-                return {
-                    "already_processed": True,
-                    "user": format_user_with_quota(user_row, qs) if user_row else None,
-                }
-
-        user_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not user_row:
-            raise ValueError("USER_NOT_FOUND:用户不存在")
-
-        new_balance = int(user_row[col]) + delta_micro
-        if new_balance < 0:
-            raise ValueError("BALANCE_NEGATIVE:扣减后余额不能小于 0")
-
-        conn.execute(
-            f"UPDATE users SET {col} = ?, updated_at = ? WHERE id = ?",
-            (new_balance, now, user_id),
-        )
-        conn.execute(
-            """
-            INSERT INTO quota_ledger (
-                id, user_id, app_type, action, sub_type, delta_micro,
-                balance_after_micro, task_id, ref_no, remark, operator_id, created_at
-            )
-            VALUES (?, ?, ?, ?, '', ?, ?, NULL, ?, ?, ?, ?)
-            """,
-            (
-                f"ldg_{uuid.uuid4().hex[:12]}",
-                user_id,
-                app_type,
-                action,
-                delta_micro,
-                new_balance,
-                ref_no,
-                remark,
-                operator_id,
-                now,
-            ),
-        )
-        updated_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        qs = get_quota_settings(conn)
-        conn.execute("COMMIT")
-        return {"already_processed": False, "user": format_user_with_quota(updated_row, qs)}
     except Exception:
         conn.execute("ROLLBACK")
         raise

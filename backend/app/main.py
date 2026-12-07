@@ -10,7 +10,6 @@ from app.api.auth import router as auth_router
 from app.api.files import router as files_router
 from app.api.model3d import router as model3d_router
 from app.api.music import router as music_router
-from app.api.platform import router as platform_router
 from app.api.tasks import router as tasks_router
 from app.core.config import settings
 from app.core.database import (
@@ -90,13 +89,12 @@ app.add_middleware(
     allow_origins=settings.get_cors_origins(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-    allow_headers=["Authorization", "Content-Type", "X-Platform-Key", "Range"],
+    allow_headers=["Authorization", "Content-Type", "Range"],
     expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
 
 app.include_router(auth_router)
 app.include_router(admin_router)
-app.include_router(platform_router)
 app.include_router(model3d_router)
 app.include_router(music_router)
 app.include_router(tasks_router)
