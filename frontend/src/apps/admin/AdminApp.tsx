@@ -7,6 +7,7 @@ import {
   Coins,
   Copy,
   Database,
+  Download,
   ExternalLink,
   HardDrive,
   History,
@@ -84,11 +85,11 @@ export default function AdminApp() {
 
   // 兑换码
   const [codes, setCodes] = useState<RedeemCodeRecord[]>([]);
-  const [codeApp, setCodeApp] = useState<AppType>('3d');
+  const [codeApp, setCodeApp] = useState<AppType>('music');
   const [codeUnits, setCodeUnits] = useState('1');
   const [codeCount, setCodeCount] = useState('5');
   const [codeNote, setCodeNote] = useState('');
-  const [latestGenerated, setLatestGenerated] = useState<string[]>([]);
+  const [latestGenerated, setLatestGenerated] = useState<RedeemCodeRecord[]>([]);
 
   // 作品与数据管理
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
@@ -317,10 +318,29 @@ export default function AdminApp() {
       notify('err', data.detail || '生成失败');
       return;
     }
-    const generated = (data.items || []).map((x: RedeemCodeRecord) => x.code);
+    const generated: RedeemCodeRecord[] = data.items || [];
     setLatestGenerated(generated);
     notify('ok', `成功生成 ${generated.length} 张兑换码`);
     fetchCodes();
+  };
+
+  const handleExportLatestCsv = () => {
+    if (latestGenerated.length === 0) return;
+    const header = '兑换码,访问链接,应用,面额/次数,备注\n';
+    const rows = latestGenerated
+      .map((item) => {
+        const url = item.access_url || '';
+        const note = (item.batch_note || '').replace(/"/g, '""');
+        return `${item.code},${url},${item.app_type},${item.units},"${note}"`;
+      })
+      .join('\n');
+    const blob = new Blob(['\ufeff' + header + rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `redeem-codes-${codeApp}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleRevokeCode = async (code: string) => {
@@ -934,19 +954,25 @@ export default function AdminApp() {
                 <span className="text-xs text-slate-300">适用应用</span>
                 <select
                   value={codeApp}
-                  onChange={(e) => setCodeApp(e.target.value as AppType)}
+                  onChange={(e) => {
+                    const next = e.target.value as AppType;
+                    setCodeApp(next);
+                    if (next === 'music') setCodeUnits('1');
+                  }}
                   className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-white"
                 >
+                  <option value="music">AI 音乐工坊（一码一曲直达）</option>
                   <option value="3d">3D 模型工坊</option>
-                  <option value="music">AI 音乐工坊</option>
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="text-xs text-slate-300">单码面额（份数）</span>
+                <span className="text-xs text-slate-300">
+                  {codeApp === 'music' ? '单码次数（1=1首歌）' : '单码面额（份数）'}
+                </span>
                 <input
                   type="number"
-                  step="0.1"
-                  min="0.1"
+                  step={codeApp === 'music' ? '1' : '0.1'}
+                  min={codeApp === 'music' ? '1' : '0.1'}
                   required
                   value={codeUnits}
                   onChange={(e) => setCodeUnits(e.target.value)}
@@ -954,11 +980,11 @@ export default function AdminApp() {
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs text-slate-300">生成数量（张）</span>
+                <span className="text-xs text-slate-300">生成数量（最多 500 张）</span>
                 <input
                   type="number"
                   min="1"
-                  max="100"
+                  max="500"
                   required
                   value={codeCount}
                   onChange={(e) => setCodeCount(e.target.value)}
@@ -985,21 +1011,48 @@ export default function AdminApp() {
 
             {latestGenerated.length > 0 && (
               <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-200">新生成的兑换码（可直接复制发给用户）</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(latestGenerated.join('\n'));
-                      notify('ok', '已复制全部新兑换码');
-                    }}
-                    className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 inline-flex items-center gap-1"
-                  >
-                    <Copy className="w-3 h-3" /> 复制全部
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-emerald-200">
+                    新生成的兑换码（共 {latestGenerated.length} 张，可直接复制链接或导出给算粒平台）
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(latestGenerated.map((x) => x.code).join('\n'));
+                        notify('ok', '已复制全部兑换码');
+                      }}
+                      className="text-xs px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 inline-flex items-center gap-1"
+                    >
+                      <Copy className="w-3 h-3" /> 复制兑换码
+                    </button>
+                    {latestGenerated.some((x) => x.access_url) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(
+                            latestGenerated.map((x) => x.access_url || x.code).join('\n')
+                          );
+                          notify('ok', '已复制全部直达链接');
+                        }}
+                        className="text-xs px-2.5 py-1 rounded-lg bg-fuchsia-500/20 text-fuchsia-200 inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" /> 复制直达链接
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleExportLatestCsv}
+                      className="text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" /> 导出 CSV
+                    </button>
+                  </div>
                 </div>
-                <pre className="text-xs text-emerald-100 font-mono whitespace-pre-wrap">
-                  {latestGenerated.join('\n')}
+                <pre className="text-xs text-emerald-100 font-mono whitespace-pre-wrap max-h-64 overflow-y-auto">
+                  {latestGenerated
+                    .map((x) => (x.access_url ? `${x.code}  →  ${x.access_url}` : x.code))
+                    .join('\n')}
                 </pre>
               </div>
             )}
@@ -1027,23 +1080,41 @@ export default function AdminApp() {
                       <td className="px-4 py-2.5">
                         {c.status === 'unused' ? (
                           <span className="text-emerald-300">未使用</span>
+                        ) : c.status === 'in_use' ? (
+                          <span className="text-amber-300">生成中 ({c.task_id})</span>
                         ) : c.status === 'used' ? (
-                          <span className="text-slate-400">已核销 ({c.used_by_username || c.used_by})</span>
+                          <span className="text-slate-400">
+                            已核销 ({c.task_id || c.used_by_username || c.used_by})
+                          </span>
                         ) : (
                           <span className="text-rose-300">已作废</span>
                         )}
                       </td>
                       <td className="px-4 py-2.5 text-slate-400">{c.batch_note || '-'}</td>
                       <td className="px-4 py-2.5">
-                        {c.status === 'unused' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeCode(c.code)}
-                            className="text-rose-300 hover:underline inline-flex items-center gap-1"
-                          >
-                            <Ban className="w-3 h-3" /> 作废
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3">
+                          {c.access_url && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(c.access_url!);
+                                notify('ok', `已复制 ${c.code} 的直达链接`);
+                              }}
+                              className="text-fuchsia-300 hover:underline inline-flex items-center gap-1"
+                            >
+                              <Copy className="w-3 h-3" /> 复制链接
+                            </button>
+                          )}
+                          {c.status === 'unused' && (
+                            <button
+                              type="button"
+                              onClick={() => handleRevokeCode(c.code)}
+                              className="text-rose-300 hover:underline inline-flex items-center gap-1"
+                            >
+                              <Ban className="w-3 h-3" /> 作废
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

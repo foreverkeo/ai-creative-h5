@@ -25,8 +25,6 @@ export default function App() {
 
   const fastPerUnit = quotaRules?.model3d_fast_per_unit ?? 10;
   const proPerUnit = quotaRules?.model3d_pro_per_unit ?? 3;
-  const instPerUnit = quotaRules?.music_instrumental_per_unit ?? 20;
-  const vocalPerUnit = quotaRules?.music_vocal_per_unit ?? 10;
 
   return (
     <div className="min-h-screen bg-slate-950 flex justify-center">
@@ -106,7 +104,7 @@ export default function App() {
               <div>
                 <h2 className="text-base font-semibold text-white">应用 2：音织 · AI 音乐工坊</h2>
                 <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                  1 份可生成 {instPerUnit} 条纯音乐 或 {vocalPerUnit} 条带歌词歌曲。支持一句话灵感/歌词定制、波形试听与下载。
+                  支持兑换码直达免登录使用（一码一曲）。输入一句话灵感即可生成约 3.5 分钟完整歌曲，支持可视化波形试听与 MP3 / WAV 导出。
                 </p>
               </div>
             </div>

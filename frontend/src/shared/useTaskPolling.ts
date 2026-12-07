@@ -5,6 +5,7 @@ import type { TaskRecord } from './types';
 interface UseTaskPollingOptions<T> {
   taskId: string | null;
   endpointPrefix?: string;
+  queryString?: string;
   intervalMs?: number;
   onSuccess?: (task: TaskRecord<T>) => void;
   onFail?: (task: TaskRecord<T>) => void;
@@ -12,11 +13,12 @@ interface UseTaskPollingOptions<T> {
 
 /**
  * 通用异步任务轮询 Hook：
- * 提交任务拿到 task_id 后，自动携带登录 Token 轮询任务状态，直到 succeeded 或 failed 自动停止。
+ * 提交任务拿到 task_id 后，自动轮询任务状态，直到 succeeded 或 failed 自动停止。
  */
 export function useTaskPolling<T>({
   taskId,
   endpointPrefix = '/api/v1/tasks',
+  queryString = '',
   intervalMs = 2000,
   onSuccess,
   onFail,
@@ -40,7 +42,7 @@ export function useTaskPolling<T>({
 
     const poll = async () => {
       try {
-        const res = await apiFetch(`${endpointPrefix}/${taskId}`);
+        const res = await apiFetch(`${endpointPrefix}/${taskId}${queryString}`);
         if (!res.ok) throw new Error('查询任务状态失败');
         const data: TaskRecord<T> = await res.json();
         if (cancelled) return;
@@ -69,7 +71,7 @@ export function useTaskPolling<T>({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [taskId, endpointPrefix, intervalMs]);
+  }, [taskId, endpointPrefix, queryString, intervalMs]);
 
   const isPolling =
     Boolean(taskId) &&

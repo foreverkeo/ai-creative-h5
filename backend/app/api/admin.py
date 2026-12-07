@@ -5,9 +5,11 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
 from app.core.database import (
     adjust_user_units,
     batch_cleanup_tasks,
+    cleanup_expired_music_assets,
     count_tasks,
     create_redeem_codes,
     create_user,
@@ -74,7 +76,7 @@ class AdjustUnitsRequest(BaseModel):
 class BatchRedeemCreateRequest(BaseModel):
     app_type: Literal["3d", "music"]
     units: float = Field(..., gt=0, le=10000)
-    count: int = Field(..., ge=1, le=100)
+    count: int = Field(..., ge=1, le=500)
     batch_note: str = Field("", max_length=80)
 
 
@@ -186,9 +188,14 @@ def admin_adjust_units(
 def admin_list_redeem_codes(
     app_type: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
-    limit: int = Query(100, ge=1, le=300),
+    limit: int = Query(100, ge=1, le=500),
 ):
-    return {"items": list_redeem_codes(app_type=app_type, status=status, limit=limit)}
+    items = list_redeem_codes(app_type=app_type, status=status, limit=limit)
+    music_base = settings.music_public_base_url.rstrip("/")
+    for item in items:
+        if item.get("app_type") == "music":
+            item["access_url"] = f"{music_base}/?code={item['code']}"
+    return {"items": items}
 
 
 @router.post("/redeem-codes/batch")
@@ -206,7 +213,17 @@ def admin_create_redeem_codes(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    music_base = settings.music_public_base_url.rstrip("/")
+    for item in items:
+        if item.get("app_type") == "music":
+            item["access_url"] = f"{music_base}/?code={item['code']}"
     return {"items": items}
+
+
+@router.post("/music/cleanup-expired")
+def admin_cleanup_expired_music():
+    """手动触发清理超过保留期（默认 180 天 / 6 个月）的音乐音频文件。"""
+    return cleanup_expired_music_assets(STORAGE_ROOT, settings.music_asset_retention_days)
 
 
 @router.post("/redeem-codes/{code}/revoke")

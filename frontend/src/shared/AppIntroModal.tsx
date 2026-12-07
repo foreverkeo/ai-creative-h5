@@ -26,8 +26,6 @@ export default function AppIntroModal({ open, app, quotaRules, onClose }: AppInt
   const is3D = app === '3d';
   const fastPerUnit = quotaRules?.model3d_fast_per_unit ?? 10;
   const proPerUnit = quotaRules?.model3d_pro_per_unit ?? 3;
-  const instPerUnit = quotaRules?.music_instrumental_per_unit ?? 20;
-  const vocalPerUnit = quotaRules?.music_vocal_per_unit ?? 10;
 
   const config = is3D
     ? {
@@ -64,9 +62,9 @@ export default function AppIntroModal({ open, app, quotaRules, onClose }: AppInt
         badgeName: '音织 AI',
         mainTitle: '音织 AI 词曲音乐生成',
         metaLine: '产品推出方：AI 创作工坊  |  产品类型：AI 音乐创作生成',
-        tagline: '用一句话灵感或分段歌词 谱写广播级完整歌曲',
+        tagline: '用一句话灵感 谱写约 3.5 分钟广播级完整歌曲',
         heroSrc: '/assets/intro-music-hero.jpg',
-        quotaHint: `1 份可生成 ${instPerUnit} 条纯音乐 或 ${vocalPerUnit} 条带歌词歌曲`,
+        quotaHint: '一码一曲 · 支持带歌词完整歌曲与纯器乐',
         cards: [
           {
             icon: Users,
@@ -80,13 +78,13 @@ export default function AppIntroModal({ open, app, quotaRules, onClose }: AppInt
           },
           {
             icon: FileMusic,
-            title: '歌词精准定制',
-            desc: '自由输入曲风标签与分段歌词，支持一键切换纯器乐伴奏或完整人声演唱。',
+            title: 'AI 自动作词编曲',
+            desc: '自动完成主歌、副歌编排与完整歌词创作，支持一键切换纯器乐伴奏或人声演唱。',
           },
           {
             icon: AudioLines,
             title: '波形试听与无损下载',
-            desc: '支持 30 秒快速试听与完整歌曲输出，可视化波形拖拽定位并导出 MP3 / WAV 音频。',
+            desc: '支持完整歌曲输出，可视化波形拖拽定位并导出 MP3 / WAV 音频。',
           },
         ],
       };

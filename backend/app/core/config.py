@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     tencent_tms_biz_type: str = ""
     moderation_auto_ban_threshold: int = 5
 
+    # 音乐应用保留期与直达链接配置
+    music_asset_retention_days: int = 180
+    music_public_base_url: str = "https://music.foreverkeo.com"
+
     def get_cors_origins(self) -> list[str]:
         if self.cors_origins.strip():
             return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

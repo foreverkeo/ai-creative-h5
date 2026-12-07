@@ -79,6 +79,19 @@ def _ensure_task_columns(conn: sqlite3.Connection) -> None:
         "cost_micro": "ALTER TABLE tasks ADD COLUMN cost_micro INTEGER NOT NULL DEFAULT 0",
         "refunded": "ALTER TABLE tasks ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0",
         "deleted": "ALTER TABLE tasks ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0",
+        "redeem_code": "ALTER TABLE tasks ADD COLUMN redeem_code TEXT DEFAULT NULL",
+        "assets_purged": "ALTER TABLE tasks ADD COLUMN assets_purged INTEGER NOT NULL DEFAULT 0",
+    }
+    for col_name, ddl in migrations.items():
+        if col_name not in cols:
+            conn.execute(ddl)
+
+
+def _ensure_redeem_code_columns(conn: sqlite3.Connection) -> None:
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(redeem_codes)").fetchall()}
+    migrations = {
+        "task_id": "ALTER TABLE redeem_codes ADD COLUMN task_id TEXT DEFAULT NULL",
+        "expires_at": "ALTER TABLE redeem_codes ADD COLUMN expires_at TEXT DEFAULT NULL",
     }
     for col_name, ddl in migrations.items():
         if col_name not in cols:
@@ -189,6 +202,7 @@ def init_db() -> None:
             )
             """
         )
+        _ensure_redeem_code_columns(conn)
 
         conn.execute(
             """
@@ -832,12 +846,15 @@ def create_redeem_codes(
     count: int,
     batch_note: str = "",
     created_by: Optional[str] = None,
+    valid_days: int = 365,
 ) -> list[dict[str, Any]]:
     _wallet_column(app_type)
     units_micro = units_to_micro(units)
     if units_micro <= 0:
         raise ValueError("兑换码面额必须大于 0")
-    now = _now_iso()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    expires_at = (now_dt + timedelta(days=max(1, valid_days))).isoformat()
     created: list[dict[str, Any]] = []
 
     with _get_conn() as conn:
@@ -852,10 +869,10 @@ def create_redeem_codes(
 
             conn.execute(
                 """
-                INSERT INTO redeem_codes (code, app_type, units_micro, status, batch_note, created_by, created_at)
-                VALUES (?, ?, ?, 'unused', ?, ?, ?)
+                INSERT INTO redeem_codes (code, app_type, units_micro, status, batch_note, created_by, created_at, expires_at)
+                VALUES (?, ?, ?, 'unused', ?, ?, ?, ?)
                 """,
-                (code, app_type, units_micro, batch_note.strip(), created_by, now),
+                (code, app_type, units_micro, batch_note.strip(), created_by, now, expires_at),
             )
             created.append(
                 {
@@ -865,10 +882,152 @@ def create_redeem_codes(
                     "status": "unused",
                     "batch_note": batch_note.strip(),
                     "created_at": now,
+                    "expires_at": expires_at,
+                    "task_id": None,
                 }
             )
         conn.commit()
     return created
+
+
+def _is_code_expired(row: sqlite3.Row) -> bool:
+    expires_raw = row["expires_at"] if "expires_at" in row.keys() else None
+    if expires_raw:
+        try:
+            return datetime.now(timezone.utc) > datetime.fromisoformat(str(expires_raw))
+        except ValueError:
+            pass
+    created_raw = row["created_at"]
+    if created_raw:
+        try:
+            return datetime.now(timezone.utc) > datetime.fromisoformat(str(created_raw)) + timedelta(days=365)
+        except ValueError:
+            pass
+    return False
+
+
+def _sanitize_task_result(task: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if not task:
+        return None
+    result = task.get("result")
+    if isinstance(result, dict) and "provider" in result:
+        cleaned_result = {k: v for k, v in result.items() if k != "provider"}
+        task = {**task, "result": cleaned_result}
+    inp = task.get("input")
+    if isinstance(inp, dict) and "provider" in inp:
+        cleaned_inp = {k: v for k, v in inp.items() if k != "provider"}
+        task = {**task, "input": cleaned_inp}
+    return task
+
+
+def get_music_pass(raw_code: str) -> Optional[dict[str, Any]]:
+    """查询音乐单曲兑换码状态及关联作品（只校验不核销）。"""
+    code = raw_code.strip().upper()
+    if not code:
+        return None
+    with _get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM redeem_codes WHERE code = ? AND app_type = 'music'",
+            (code,),
+        ).fetchone()
+    if not row:
+        return None
+
+    expired = _is_code_expired(row) if row["status"] == "unused" else False
+    task_id = row["task_id"] if "task_id" in row.keys() else None
+    task = _sanitize_task_result(get_task(task_id)) if task_id else None
+    expires_at = row["expires_at"] if "expires_at" in row.keys() else None
+    if not expires_at and row["created_at"]:
+        try:
+            expires_at = (datetime.fromisoformat(str(row["created_at"])) + timedelta(days=365)).isoformat()
+        except ValueError:
+            expires_at = None
+
+    return {
+        "code": row["code"],
+        "status": "expired" if expired else row["status"],
+        "expired": expired,
+        "batch_note": row["batch_note"],
+        "created_at": row["created_at"],
+        "expires_at": expires_at,
+        "used_at": row["used_at"],
+        "task_id": task_id,
+        "task": task,
+    }
+
+
+def acquire_music_pass(raw_code: str, task_id: str) -> dict[str, Any]:
+    """原子锁定单曲兑换码为 in_use 并绑定 task_id，防止并发重复生成。"""
+    code = raw_code.strip().upper()
+    if not code:
+        raise ValueError("CODE_INVALID:请输入有效的兑换码")
+
+    now = _now_iso()
+    conn = _get_conn(manual_tx=True)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM redeem_codes WHERE code = ?", (code,)).fetchone()
+        if not row:
+            raise ValueError("CODE_NOT_FOUND:兑换码不存在，请核对后重试")
+        if row["app_type"] != "music":
+            raise ValueError("CODE_WRONG_APP:该兑换码不适用于 AI 音乐应用")
+        if row["status"] == "revoked":
+            raise ValueError("CODE_REVOKED:该兑换码已作废")
+        if row["status"] == "in_use":
+            raise ValueError("CODE_IN_USE:该兑换码正在生成音乐中，请等待当前任务完成")
+        if row["status"] != "unused":
+            raise ValueError("CODE_USED:该兑换码已核销使用，每个兑换码仅支持生成 1 首歌曲")
+        if _is_code_expired(row):
+            raise ValueError("CODE_EXPIRED:该兑换码已超过 12 个月有效期")
+
+        cur = conn.execute(
+            """
+            UPDATE redeem_codes
+            SET status = 'in_use', task_id = ?, used_at = ?
+            WHERE code = ? AND status = 'unused'
+            """,
+            (task_id, now, code),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("CODE_USED:该兑换码已被占用，请刷新页面查看状态")
+        conn.execute("COMMIT")
+        return {"code": code, "task_id": task_id}
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
+def complete_music_pass(raw_code: str, task_id: str) -> None:
+    """音乐生成成功后正式核销兑换码。"""
+    code = raw_code.strip().upper()
+    now = _now_iso()
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE redeem_codes
+            SET status = 'used', used_by = 'pass', used_at = ?
+            WHERE code = ? AND task_id = ? AND status = 'in_use'
+            """,
+            (now, code, task_id),
+        )
+        conn.commit()
+
+
+def release_music_pass(raw_code: str, task_id: str) -> None:
+    """音乐生成失败或触发后置审核拦截时自动释放兑换码，允许用户重新发起生成。"""
+    code = raw_code.strip().upper()
+    with _get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE redeem_codes
+            SET status = 'unused', task_id = NULL, used_at = NULL
+            WHERE code = ? AND task_id = ? AND status = 'in_use'
+            """,
+            (code, task_id),
+        )
+        conn.commit()
 
 
 def redeem_code_for_user(
@@ -995,6 +1154,8 @@ def list_redeem_codes(
             "used_at": r["used_at"],
             "batch_note": r["batch_note"],
             "created_at": r["created_at"],
+            "task_id": r["task_id"] if "task_id" in r.keys() else None,
+            "expires_at": r["expires_at"] if "expires_at" in r.keys() else None,
         }
         for r in rows
     ]
@@ -1021,6 +1182,7 @@ def create_task(
     user_id: Optional[str] = None,
     sub_type: str = "",
     cost_micro: int = 0,
+    redeem_code: Optional[str] = None,
 ) -> dict[str, Any]:
     now = _now_iso()
     with _get_conn() as conn:
@@ -1028,9 +1190,10 @@ def create_task(
             """
             INSERT INTO tasks (
                 id, type, status, progress, stage_label, input_json, result_json,
-                error, created_at, updated_at, user_id, sub_type, cost_micro, refunded, deleted
+                error, created_at, updated_at, user_id, sub_type, cost_micro, refunded, deleted,
+                redeem_code, assets_purged
             )
-            VALUES (?, ?, 'queued', 5, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, 0, 0)
+            VALUES (?, ?, 'queued', 5, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, 0, 0, ?, 0)
             """,
             (
                 task_id,
@@ -1042,6 +1205,7 @@ def create_task(
                 user_id,
                 sub_type,
                 cost_micro,
+                redeem_code,
             ),
         )
         conn.commit()
@@ -1099,6 +1263,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "username": row["username"] if "username" in keys else None,
         "cost_units": micro_to_units(cost_micro),
         "refunded": bool(row["refunded"]) if "refunded" in keys else False,
+        "redeem_code": row["redeem_code"] if "redeem_code" in keys else None,
+        "assets_purged": bool(row["assets_purged"]) if "assets_purged" in keys else False,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1258,6 +1424,44 @@ def batch_cleanup_tasks(
     for tid in task_ids:
         freed += _remove_task_files(tid, storage_root)
     return {"deleted_count": len(task_ids), "freed_bytes": freed}
+
+
+def cleanup_expired_music_assets(storage_root: Path, retention_days: int = 180) -> dict[str, int]:
+    """清理超过保留期（默认 6 个月 / 180 天）的音乐音频文件，同时保留任务与兑换码审计记录。"""
+    if retention_days <= 0:
+        return {"purged_tasks": 0, "freed_bytes": 0}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+    with _get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id FROM tasks
+            WHERE type = 'music' AND assets_purged = 0 AND created_at < ?
+            """,
+            (cutoff,),
+        ).fetchall()
+        task_ids = [r["id"] for r in rows]
+
+    freed = 0
+    resolved_root = storage_root.resolve()
+    outputs_root = (resolved_root / "outputs").resolve()
+    purged_ids: list[str] = []
+    for tid in task_ids:
+        folder = (outputs_root / tid).resolve()
+        if folder != outputs_root and folder.is_relative_to(outputs_root) and folder.exists():
+            freed += _dir_size(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+        purged_ids.append(tid)
+
+    if purged_ids:
+        now = _now_iso()
+        with _get_conn() as conn:
+            conn.executemany(
+                "UPDATE tasks SET assets_purged = 1, updated_at = ? WHERE id = ?",
+                [(now, tid) for tid in purged_ids],
+            )
+            conn.commit()
+
+    return {"purged_tasks": len(purged_ids), "freed_bytes": freed}
 
 
 def get_admin_overview(storage_root: Path) -> dict[str, Any]:

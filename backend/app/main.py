@@ -1,4 +1,6 @@
+import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,13 +13,37 @@ from app.api.music import router as music_router
 from app.api.platform import router as platform_router
 from app.api.tasks import router as tasks_router
 from app.core.config import settings
-from app.core.database import init_db
+from app.core.database import cleanup_expired_music_assets, init_db
+
+STORAGE_ROOT = (Path(__file__).resolve().parents[1] / "storage").resolve()
+
+
+async def _music_retention_loop() -> None:
+    """每日定时清理超过保留期（默认 180 天 / 6 个月）的音乐音频文件。"""
+    while True:
+        await asyncio.sleep(86400)
+        try:
+            cleanup_expired_music_assets(STORAGE_ROOT, settings.music_asset_retention_days)
+        except Exception:
+            pass
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    try:
+        cleanup_expired_music_assets(STORAGE_ROOT, settings.music_asset_retention_days)
+    except Exception:
+        pass
+    cleanup_task = asyncio.create_task(_music_retention_loop())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(

@@ -81,9 +81,9 @@ def generate_with_google_lyria(
 
     model_id = (model_override or settings.gemini_music_model).strip() or "lyria-3.5"
     if on_progress:
-        on_progress(35, f"正在调用 Google AI Studio ({model_id}) 创作歌曲...")
+        on_progress(35, "正在构思旋律与歌词编排...")
 
-    # 按 Google Lyria 3.5 最佳实践构造输入：灵感模式直传自然语言，定制模式将风格与歌词清晰分离
+    # 按最佳实践构造输入：灵感模式直传自然语言，定制模式将风格与歌词清晰分离
     if mode == "simple":
         base_prompt = prompt.strip() or "一首温暖治愈的轻流行歌曲"
         if instrumental:
@@ -107,7 +107,7 @@ def generate_with_google_lyria(
         "model": model_id,
         "input": full_input,
     }
-    # 官方文档：lyria-3.5 支持通过 response_format 请求无损 WAV
+    # 支持通过 response_format 请求无损 WAV
     if audio_format == "wav" and model_id == "lyria-3.5":
         body["response_format"] = {"mime_type": "audio/wav"}
 
@@ -119,18 +119,19 @@ def generate_with_google_lyria(
                 err_msg = err_json.get("error", {}).get("message") or str(err_json)
             except Exception:
                 err_msg = resp.text[:400]
+            print(f"[music-upstream-error] HTTP {resp.status_code}: {err_msg}", flush=True)
             if "safety" in err_msg.lower() or "blocked" in err_msg.lower():
-                raise RuntimeError("提示词或歌词触发了 Google 安全过滤，请调整措辞（避免真实艺人姓名或敏感词）后重试")
-            raise RuntimeError(f"Google Lyria 接口报错 (HTTP {resp.status_code}): {err_msg}")
+                raise RuntimeError("内容未通过安全过滤，请调整描述措辞（避免真实艺人姓名或敏感词）后重试")
+            raise RuntimeError("音乐生成服务暂时繁忙，请稍后重试")
 
         data = resp.json()
 
     if on_progress:
-        on_progress(82, "正在解析 Google Lyria 返回的音频与歌词...")
+        on_progress(82, "正在进行人声合成与母带混音...")
 
     audio_b64, mime_type, text_blocks = _extract_audio_and_text(data)
     if not audio_b64:
-        raise RuntimeError("Google Lyria 未返回音频内容（可能触发安全过滤），请调整提示词后重试")
+        raise RuntimeError("未能生成有效音频（可能触发安全过滤），请调整描述后重试")
 
     ext = "wav" if "wav" in mime_type.lower() else "mp3"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -138,5 +139,5 @@ def generate_with_google_lyria(
     out_path.write_bytes(base64.b64decode(audio_b64))
 
     returned_lyrics = "\n\n".join(text_blocks).strip()
-    final_lyrics = returned_lyrics or lyrics or "(由 Google Lyria 自动生成)"
+    final_lyrics = returned_lyrics or lyrics or "(由 AI 自动生成)"
     return out_path, ext, final_lyrics

@@ -72,12 +72,28 @@ export interface RedeemCodeRecord {
   code: string;
   app_type: AppType;
   units: number;
-  status: 'unused' | 'used' | 'revoked';
+  status: 'unused' | 'in_use' | 'used' | 'revoked';
   used_by: string | null;
   used_by_username?: string | null;
   used_at: string | null;
   batch_note: string;
   created_at: string;
+  expires_at?: string | null;
+  task_id?: string | null;
+  access_url?: string;
+}
+
+export interface MusicPassInfo {
+  code: string;
+  status: 'unused' | 'in_use' | 'used' | 'revoked' | 'expired';
+  expired: boolean;
+  batch_note: string;
+  created_at: string;
+  expires_at: string | null;
+  used_at: string | null;
+  task_id: string | null;
+  retention_days: number;
+  task: TaskRecord<MusicResult> | null;
 }
 
 export interface AdminOverview {
@@ -134,6 +150,8 @@ export interface TaskRecord<TResult = Record<string, unknown>> {
   username?: string | null;
   cost_units?: number;
   refunded?: boolean;
+  redeem_code?: string | null;
+  assets_purged?: boolean;
   created_at: string;
   updated_at: string;
 }

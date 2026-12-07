@@ -21,10 +21,10 @@ def generate_with_minimax_music(
     返回：(本地音频路径, 格式 'mp3' | 'wav')
     """
     if not settings.minimax_api_key:
-        raise RuntimeError("未配置 MiniMax 密钥，请在 backend/.env 中填写 MINIMAX_API_KEY")
+        raise RuntimeError("音乐生成服务尚未完成配置，请联系管理员")
 
     if on_progress:
-        on_progress(40, "正在调用 MiniMax 云端音乐大模型合成...")
+        on_progress(40, "正在进行编曲与人声合成...")
 
     url = f"{settings.minimax_base_url.rstrip('/')}/music_generation"
     headers = {
@@ -58,17 +58,19 @@ def generate_with_minimax_music(
 
         base_resp = body.get("base_resp") or {}
         if base_resp.get("status_code", 0) not in (0, None):
-            raise RuntimeError(
-                f"MiniMax 接口报错 ({base_resp.get('status_code')}): {base_resp.get('status_msg')}"
+            print(
+                f"[minimax-error] ({base_resp.get('status_code')}): {base_resp.get('status_msg')}",
+                flush=True,
             )
+            raise RuntimeError("音乐生成服务暂时繁忙，请稍后重试")
 
         data = body.get("data") or {}
         audio_field = data.get("audio") or data.get("audio_url") or ""
         if not audio_field:
-            raise RuntimeError(f"MiniMax 未返回音频数据：{body}")
+            raise RuntimeError("未能生成有效音频，请调整描述后重试")
 
         if on_progress:
-            on_progress(85, "正在保存 MiniMax 音频并准备波形流...")
+            on_progress(85, "正在进行音频母带处理...")
 
         output_dir.mkdir(parents=True, exist_ok=True)
         out_path = output_dir / "song.mp3"
