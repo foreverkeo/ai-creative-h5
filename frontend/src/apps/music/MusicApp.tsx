@@ -20,9 +20,9 @@ import OnboardingGuide, { type GuideStep } from './OnboardingGuide';
 import WaveformPlayer from './WaveformPlayer';
 
 const QUICK_PROMPTS = [
-  '雨夜咖啡馆的慵懒爵士钢琴曲',
-  '夏日海边微风的治愈系民谣吉他',
-  '赛博朋克霓虹街头的电子舞曲',
+  '雨夜咖啡馆的慵懒爵士抒情歌',
+  '夏日海边微风的治愈系民谣歌曲',
+  '霓虹街头的动感赛博流行歌曲',
 ];
 
 const ONBOARDING_STORAGE_KEY = 'music_onboarding_v1_done';
@@ -73,7 +73,7 @@ export default function MusicApp() {
   const [introModalOpen, setIntroModalOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
-  const [prompt, setPrompt] = useState('雨夜咖啡馆的慵懒爵士钢琴曲');
+  const [prompt, setPrompt] = useState('雨夜咖啡馆的慵懒爵士抒情歌');
   const [audioFormat, setAudioFormat] = useState<'mp3' | 'wav'>('mp3');
   const [instrumental, setInstrumental] = useState(false);
 
@@ -407,7 +407,7 @@ export default function MusicApp() {
                   disabled={!canCreate && !isGenerating && passInfo?.status === 'used'}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="例如：雨夜咖啡馆的慵懒爵士钢琴曲，温暖治愈"
+                  placeholder="例如：雨夜咖啡馆的慵懒爵士抒情歌，温暖治愈"
                   className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-fuchsia-400 disabled:opacity-60"
                 />
               </label>

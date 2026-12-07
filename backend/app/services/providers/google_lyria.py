@@ -83,13 +83,17 @@ def generate_with_google_lyria(
     if on_progress:
         on_progress(35, "正在构思旋律与歌词编排...")
 
-    # 按最佳实践构造输入：灵感模式直传自然语言，定制模式将风格与歌词清晰分离
+    # 按最佳实践构造输入：灵感模式直传自然语言，非纯器乐模式显式要求完整人声演唱与歌词
     if mode == "simple":
         base_prompt = prompt.strip() or "一首温暖治愈的轻流行歌曲"
         if instrumental:
             full_input = f"{base_prompt}\n\nInstrumental track only, no vocals."
         else:
-            full_input = base_prompt
+            full_input = (
+                f"{base_prompt}\n\n"
+                "Create a complete full-length song (around 3 to 3.5 minutes) with clear lead vocals and complete lyrics matching the language of the prompt. "
+                "Include structured verse, chorus, and bridge sections with sung lyrics (not instrumental-only)."
+            )
     else:
         style_part = style_tags.strip() or "pop, melodic"
         if instrumental:
@@ -109,7 +113,7 @@ def generate_with_google_lyria(
     }
     # 支持通过 response_format 请求无损 WAV
     if audio_format == "wav" and model_id == "lyria-3.5":
-        body["response_format"] = {"mime_type": "audio/wav"}
+        body["response_format"] = {"type": "audio", "mime_type": "audio/wav"}
 
     with httpx.Client(timeout=240.0) as client:
         resp = client.post(url, headers=headers, json=body)
@@ -139,5 +143,8 @@ def generate_with_google_lyria(
     out_path.write_bytes(base64.b64decode(audio_b64))
 
     returned_lyrics = "\n\n".join(text_blocks).strip()
-    final_lyrics = returned_lyrics or lyrics or "(由 AI 自动生成)"
+    if instrumental and (not returned_lyrics or all(line.strip().startswith("[[") for line in returned_lyrics.splitlines() if line.strip())):
+        final_lyrics = "(纯器乐伴奏，无人声歌词)"
+    else:
+        final_lyrics = returned_lyrics or lyrics or "(由 AI 自动生成)"
     return out_path, ext, final_lyrics
