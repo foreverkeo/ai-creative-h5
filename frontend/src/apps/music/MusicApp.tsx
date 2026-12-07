@@ -35,8 +35,8 @@ const GUIDE_STEPS: GuideStep[] = [
   },
   {
     target: 'options-area',
-    title: '第二步：选择人声或纯器乐',
-    description: '默认生成约 3.5 分钟完整带歌词人声歌曲；如需纯伴奏，可在此开启「纯器乐」开关。',
+    title: '第二步：选择带歌词人声或纯器乐',
+    description: '默认选中「带歌词人声」，自动创作完整歌词并人声演唱；如需纯音乐伴奏，可点右侧切换为「纯器乐伴奏」。',
   },
   {
     target: 'submit-btn',
@@ -429,20 +429,38 @@ export default function MusicApp() {
               </div>
             </div>
 
-            {/* 纯器乐开关 */}
-            <div data-tour="options-area" className="pt-2.5 border-t border-slate-800">
-              <label className="flex items-center justify-between pt-0.5 cursor-pointer gap-2">
-                <div>
-                  <span className="text-xs font-medium text-slate-200">纯器乐（纯音乐）</span>
-                  <p className="text-[10px] text-slate-500">开启后只生成伴奏旋律，不开启则自动配词并人声演唱</p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={instrumental}
-                  onChange={(e) => setInstrumental(e.target.checked)}
-                  className="w-4 h-4 accent-fuchsia-500 rounded shrink-0"
-                />
-              </label>
+            {/* 创作形式：带歌词人声 / 纯器乐伴奏 */}
+            <div data-tour="options-area" className="pt-2.5 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-200">创作形式</span>
+                <span className="text-[10px] text-slate-400">
+                  {instrumental ? '仅生成纯器乐伴奏，不含人声歌词' : '将自动创作歌词并由人声演唱'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 border border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setInstrumental(false)}
+                  className={`py-2 rounded-lg text-xs transition-all ${
+                    !instrumental
+                      ? 'bg-fuchsia-500 text-white font-semibold shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  带歌词人声
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInstrumental(true)}
+                  className={`py-2 rounded-lg text-xs transition-all ${
+                    instrumental
+                      ? 'bg-fuchsia-500 text-white font-semibold shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  纯器乐伴奏
+                </button>
+              </div>
             </div>
           </section>
 
@@ -473,7 +491,9 @@ export default function MusicApp() {
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>生成约 3.5 分钟完整{instrumental ? '纯音乐' : '歌曲'}</span>
+                  <span>
+                    {instrumental ? '生成约 3.5 分钟纯器乐伴奏' : '生成约 3.5 分钟带歌词完整歌曲'}
+                  </span>
                 </>
               )}
             </button>
