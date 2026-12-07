@@ -16,8 +16,9 @@ import {
 import AppIntroModal from '../../shared/AppIntroModal';
 import type { MusicPassInfo, MusicResult } from '../../shared/types';
 import { useTaskPolling } from '../../shared/useTaskPolling';
+import LyricsSyncPanel from './LyricsSyncPanel';
 import OnboardingGuide, { type GuideStep } from './OnboardingGuide';
-import WaveformPlayer from './WaveformPlayer';
+import WaveformPlayer, { type PlaybackState } from './WaveformPlayer';
 
 const QUICK_PROMPTS = [
   '雨夜咖啡馆的慵懒爵士抒情歌',
@@ -88,6 +89,17 @@ export default function MusicApp() {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [currentTrack, setCurrentTrack] = useState<MusicResult | null>(null);
   const [assetsPurged, setAssetsPurged] = useState(false);
+  const [playback, setPlayback] = useState<PlaybackState>({
+    currentTime: 0,
+    duration: 0,
+    isPlaying: false,
+  });
+  const [seekRequest, setSeekRequest] = useState<{ time: number; nonce: number } | null>(null);
+
+  useEffect(() => {
+    setPlayback({ currentTime: 0, duration: 0, isPlaying: false });
+    setSeekRequest(null);
+  }, [currentTrack?.preview_url]);
 
   // 客户端平滑进度估算（完全隐藏底层模型名称与技术细节）
   const [displayProgress, setDisplayProgress] = useState(0);
@@ -639,7 +651,7 @@ export default function MusicApp() {
                     <Clock className="w-7 h-7 text-amber-300 mx-auto" />
                     <p className="text-xs font-medium text-amber-200">该作品音频已超过 {retentionMonths} 个月保留期并自动清理</p>
                     {currentTrack?.lyrics && (
-                      <pre className="text-left text-xs text-slate-300/90 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
+                      <pre className="max-h-60 overflow-y-auto lyrics-scroll text-left text-xs text-slate-300/90 whitespace-pre-wrap font-sans leading-relaxed bg-slate-900/70 rounded-xl p-3 mt-2">
                         {currentTrack.lyrics}
                       </pre>
                     )}
@@ -668,19 +680,24 @@ export default function MusicApp() {
                       </div>
                     </div>
 
-                    <WaveformPlayer audioUrl={currentTrack.preview_url} />
+                    <WaveformPlayer
+                      audioUrl={currentTrack.preview_url}
+                      onPlaybackChange={setPlayback}
+                      seekToTime={seekRequest}
+                    />
 
                     <p className="text-[10px] text-amber-200/85 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5 leading-relaxed">
                       提示：音乐素材保留 {retentionMonths} 个月，请尽快点击右上角导出保存（微信内若无法直接下载，请点右上角「在浏览器打开」）。
                     </p>
 
                     {currentTrack.lyrics && (
-                      <div className="flex-1 flex flex-col rounded-xl bg-slate-900/80 border border-slate-800 p-3.5 space-y-2">
-                        <span className="text-[11px] font-medium text-slate-300 block">歌曲歌词</span>
-                        <pre className="text-xs text-slate-300/90 whitespace-pre-wrap font-sans leading-relaxed">
-                          {currentTrack.lyrics}
-                        </pre>
-                      </div>
+                      <LyricsSyncPanel
+                        lyrics={currentTrack.lyrics}
+                        currentTime={playback.currentTime}
+                        duration={playback.duration}
+                        isPlaying={playback.isPlaying}
+                        onSeek={(time) => setSeekRequest({ time, nonce: Date.now() })}
+                      />
                     )}
                   </>
                 ) : (

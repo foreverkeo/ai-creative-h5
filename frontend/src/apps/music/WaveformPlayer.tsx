@@ -2,8 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import { Pause, Play } from 'lucide-react';
 
+export interface PlaybackState {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+}
+
 interface WaveformPlayerProps {
   audioUrl: string;
+  onPlaybackChange?: (state: PlaybackState) => void;
+  seekToTime?: { time: number; nonce: number } | null;
 }
 
 function formatTime(seconds: number): string {
@@ -13,9 +21,16 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function WaveformPlayer({ audioUrl }: WaveformPlayerProps) {
+export default function WaveformPlayer({
+  audioUrl,
+  onPlaybackChange,
+  seekToTime,
+}: WaveformPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
+  const onPlaybackChangeRef = useRef(onPlaybackChange);
+  onPlaybackChangeRef.current = onPlaybackChange;
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -28,6 +43,7 @@ export default function WaveformPlayer({ audioUrl }: WaveformPlayerProps) {
     setIsReady(false);
     setCurrentTime(0);
     setDuration(0);
+    onPlaybackChangeRef.current?.({ currentTime: 0, duration: 0, isPlaying: false });
 
     const ws = WaveSurfer.create({
       container: containerRef.current,
@@ -42,13 +58,58 @@ export default function WaveformPlayer({ audioUrl }: WaveformPlayerProps) {
     });
 
     ws.on('ready', () => {
+      const total = ws.getDuration();
       setIsReady(true);
-      setDuration(ws.getDuration());
+      setDuration(total);
+      onPlaybackChangeRef.current?.({
+        currentTime: 0,
+        duration: total,
+        isPlaying: false,
+      });
     });
-    ws.on('timeupdate', (t) => setCurrentTime(t));
-    ws.on('play', () => setIsPlaying(true));
-    ws.on('pause', () => setIsPlaying(false));
-    ws.on('finish', () => setIsPlaying(false));
+    ws.on('timeupdate', (t) => {
+      setCurrentTime(t);
+      onPlaybackChangeRef.current?.({
+        currentTime: t,
+        duration: ws.getDuration(),
+        isPlaying: ws.isPlaying(),
+      });
+    });
+    ws.on('interaction', () => {
+      const t = ws.getCurrentTime();
+      setCurrentTime(t);
+      onPlaybackChangeRef.current?.({
+        currentTime: t,
+        duration: ws.getDuration(),
+        isPlaying: ws.isPlaying(),
+      });
+    });
+    ws.on('play', () => {
+      setIsPlaying(true);
+      onPlaybackChangeRef.current?.({
+        currentTime: ws.getCurrentTime(),
+        duration: ws.getDuration(),
+        isPlaying: true,
+      });
+    });
+    ws.on('pause', () => {
+      setIsPlaying(false);
+      onPlaybackChangeRef.current?.({
+        currentTime: ws.getCurrentTime(),
+        duration: ws.getDuration(),
+        isPlaying: false,
+      });
+    });
+    ws.on('finish', () => {
+      const total = ws.getDuration();
+      setIsPlaying(false);
+      setCurrentTime(total);
+      onPlaybackChangeRef.current?.({
+        currentTime: total,
+        duration: total,
+        isPlaying: false,
+      });
+    });
 
     wsRef.current = ws;
     return () => {
@@ -56,6 +117,19 @@ export default function WaveformPlayer({ audioUrl }: WaveformPlayerProps) {
       wsRef.current = null;
     };
   }, [audioUrl]);
+
+  useEffect(() => {
+    if (!seekToTime || !isReady || !wsRef.current) return;
+    const total = wsRef.current.getDuration();
+    const clamped = Math.max(0, Math.min(total || seekToTime.time, seekToTime.time));
+    wsRef.current.setTime(clamped);
+    setCurrentTime(clamped);
+    onPlaybackChangeRef.current?.({
+      currentTime: clamped,
+      duration: total,
+      isPlaying: wsRef.current.isPlaying(),
+    });
+  }, [seekToTime, isReady]);
 
   const togglePlay = () => {
     wsRef.current?.playPause();
