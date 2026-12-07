@@ -1,8 +1,11 @@
+import csv
+import io
 import re
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -14,6 +17,8 @@ from app.core.database import (
     create_redeem_codes,
     create_user,
     delete_task_and_files,
+    export_redeem_codes_ledger,
+    force_release_music_pass,
     format_user_with_quota,
     get_admin_overview,
     get_custom_blocked_words,
@@ -226,11 +231,107 @@ def admin_cleanup_expired_music():
     return cleanup_expired_music_assets(STORAGE_ROOT, settings.music_asset_retention_days)
 
 
+def _safe_csv_cell(val: Any) -> str:
+    text = "" if val is None else str(val).replace("\x00", "")
+    if text and text[0] in ("=", "+", "-", "@"):
+        return f"'{text}"
+    return text
+
+
+STATUS_LABELS = {
+    "unused": "未使用",
+    "in_use": "生成中",
+    "used": "已核销",
+    "revoked": "已作废",
+    "expired": "已过期",
+}
+
+
+@router.get("/redeem-codes/export")
+def admin_export_redeem_codes(
+    app_type: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    batch_note: Optional[str] = Query(None),
+):
+    """全量导出所有兑换码状态台账 CSV（人工核账与极端灾备补发兜底）。"""
+    rows = export_redeem_codes_ledger(
+        app_type=app_type,
+        status=status,
+        batch_note=batch_note,
+    )
+    music_base = settings.music_public_base_url.rstrip("/")
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "兑换码",
+            "直达链接",
+            "应用",
+            "面额/次数",
+            "当前状态",
+            "批次备注",
+            "创建时间",
+            "过期时间",
+            "核销时间",
+            "使用人",
+            "关联任务ID",
+            "任务状态",
+            "作品标题",
+            "音频链接",
+            "音频已清理",
+        ]
+    )
+    for item in rows:
+        is_music = item.get("app_type") == "music"
+        access_url = f"{music_base}/?code={item['code']}" if is_music else ""
+        preview_url = item.get("preview_url") or ""
+        if preview_url and is_music and preview_url.startswith("/"):
+            preview_url = f"{music_base}{preview_url}"
+        used_by = item.get("used_by_username") or item.get("used_by") or ""
+        writer.writerow(
+            [
+                _safe_csv_cell(item.get("code")),
+                _safe_csv_cell(access_url),
+                _safe_csv_cell("AI 音乐" if is_music else "3D 模型"),
+                _safe_csv_cell(item.get("units")),
+                _safe_csv_cell(STATUS_LABELS.get(str(item.get("status")), item.get("status"))),
+                _safe_csv_cell(item.get("batch_note") or ""),
+                _safe_csv_cell(item.get("created_at") or ""),
+                _safe_csv_cell(item.get("expires_at") or ""),
+                _safe_csv_cell(item.get("used_at") or ""),
+                _safe_csv_cell(used_by),
+                _safe_csv_cell(item.get("task_id") or ""),
+                _safe_csv_cell(item.get("task_status") or ""),
+                _safe_csv_cell(item.get("task_title") or ""),
+                _safe_csv_cell(preview_url),
+                _safe_csv_cell("是" if item.get("assets_purged") else "否"),
+            ]
+        )
+
+    csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="redeem-codes-ledger-{today}.csv"'},
+    )
+
+
 @router.post("/redeem-codes/{code}/revoke")
 def admin_revoke_redeem_code(code: str):
     ok = revoke_redeem_code(code)
     if not ok:
         raise HTTPException(status_code=400, detail="仅未使用的兑换码可以作废")
+    return {"ok": True}
+
+
+@router.post("/redeem-codes/{code}/release")
+def admin_release_redeem_code(code: str):
+    """手动释放卡在生成中(in_use)的音乐兑换码回未使用状态。"""
+    ok = force_release_music_pass(code)
+    if not ok:
+        raise HTTPException(status_code=400, detail="仅生成中(in_use)的音乐兑换码可手动释放")
     return {"ok": True}
 
 

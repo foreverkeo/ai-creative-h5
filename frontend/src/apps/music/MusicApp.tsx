@@ -33,6 +33,71 @@ const QUICK_PROMPTS = [
 ];
 
 const ONBOARDING_STORAGE_KEY = 'music_onboarding_v1_done';
+const LAST_CODE_STORAGE_KEY = 'music_last_code_v1';
+const PASS_CACHE_STORAGE_KEY = 'music_pass_cache_v1';
+const CACHE_TASK_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface CachedPassState {
+  task_id?: string | null;
+  prompt?: string;
+  instrumental?: boolean;
+  updated_at: number;
+}
+
+function readLastCode(): string {
+  try {
+    return (localStorage.getItem(LAST_CODE_STORAGE_KEY) || '').trim().toUpperCase();
+  } catch {
+    return '';
+  }
+}
+
+function saveLastCode(code: string): void {
+  try {
+    if (code) localStorage.setItem(LAST_CODE_STORAGE_KEY, code);
+  } catch {
+    // 忽略无痕模式或存储配额限制
+  }
+}
+
+function readPassCacheMap(): Record<string, CachedPassState> {
+  try {
+    const raw = localStorage.getItem(PASS_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getCachedPassState(code: string): CachedPassState | null {
+  if (!code) return null;
+  const map = readPassCacheMap();
+  return map[code] || null;
+}
+
+function upsertCachedPassState(code: string, patch: Partial<CachedPassState>): void {
+  if (!code) return;
+  try {
+    const map = readPassCacheMap();
+    const prev = map[code] || { updated_at: Date.now() };
+    map[code] = { ...prev, ...patch, updated_at: Date.now() };
+    const entries = Object.entries(map)
+      .sort((a, b) => (b[1]?.updated_at || 0) - (a[1]?.updated_at || 0))
+      .slice(0, 20);
+    localStorage.setItem(PASS_CACHE_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // 忽略本地存储异常
+  }
+}
+
+function getFreshCachedTaskId(code: string): string | null {
+  const cached = getCachedPassState(code);
+  if (!cached?.task_id) return null;
+  if (Date.now() - (cached.updated_at || 0) > CACHE_TASK_TTL_MS) return null;
+  return cached.task_id;
+}
 
 const GUIDE_STEPS: GuideStep[] = [
   {
@@ -70,9 +135,9 @@ function readCodeFromUrl(): string {
 }
 
 export default function MusicApp() {
-  const [passCode, setPassCode] = useState<string>(() => readCodeFromUrl());
   const [lockedByUrlCode] = useState<boolean>(() => Boolean(readCodeFromUrl()));
-  const [codeInput, setCodeInput] = useState<string>(() => readCodeFromUrl());
+  const [passCode, setPassCode] = useState<string>(() => readCodeFromUrl() || readLastCode());
+  const [codeInput, setCodeInput] = useState<string>(() => readCodeFromUrl() || readLastCode());
   const [passInfo, setPassInfo] = useState<MusicPassInfo | null>(null);
   const [passLoading, setPassLoading] = useState(false);
   const [passError, setPassError] = useState<string | null>(null);
@@ -100,6 +165,18 @@ export default function MusicApp() {
     setPlayback({ currentTime: 0, duration: 0, isPlaying: false });
     setSeekRequest(null);
   }, [currentTrack?.preview_url]);
+
+  useEffect(() => {
+    if (!lockedByUrlCode && passCode) {
+      saveLastCode(passCode);
+    }
+  }, [lockedByUrlCode, passCode]);
+
+  useEffect(() => {
+    if (!passCode) return;
+    if (passInfo && passInfo.status !== 'unused') return;
+    upsertCachedPassState(passCode, { prompt, instrumental });
+  }, [passCode, passInfo, prompt, instrumental]);
 
   // 客户端平滑进度估算（完全隐藏底层模型名称与技术细节）
   const [displayProgress, setDisplayProgress] = useState(0);
@@ -139,19 +216,41 @@ export default function MusicApp() {
         if (info.task.status === 'succeeded' && info.task.result) {
           setCurrentTrack(info.task.result);
           setActiveTaskId(null);
+          upsertCachedPassState(cleaned, { task_id: null });
         } else if (
           info.status === 'in_use' &&
           info.task.status !== 'failed' &&
           info.task.status !== 'succeeded'
         ) {
           setActiveTaskId(info.task.task_id);
+          upsertCachedPassState(cleaned, { task_id: info.task.task_id });
         } else {
           setActiveTaskId(null);
+          if (info.status === 'unused') {
+            upsertCachedPassState(cleaned, { task_id: null });
+          }
         }
       } else {
         setCurrentTrack(null);
         setAssetsPurged(false);
-        setActiveTaskId(null);
+        if (info.status === 'in_use') {
+          setActiveTaskId(getFreshCachedTaskId(cleaned));
+        } else {
+          setActiveTaskId(null);
+          if (info.status === 'unused' || info.status === 'used') {
+            upsertCachedPassState(cleaned, { task_id: null });
+          }
+        }
+      }
+
+      if (info.status === 'unused') {
+        const cached = getCachedPassState(cleaned);
+        if (cached?.prompt && cached.prompt.trim()) {
+          setPrompt(cached.prompt);
+        }
+        if (typeof cached?.instrumental === 'boolean') {
+          setInstrumental(cached.instrumental);
+        }
       }
 
       if (
@@ -161,6 +260,10 @@ export default function MusicApp() {
         setGuideOpen(true);
       }
     } catch {
+      const cachedTaskId = getFreshCachedTaskId(cleaned);
+      if (cachedTaskId) {
+        setActiveTaskId(cachedTaskId);
+      }
       setPassError('网络异常，暂时无法校验兑换码，请稍后重试');
     } finally {
       setPassLoading(false);
@@ -184,10 +287,12 @@ export default function MusicApp() {
       }
       setAssetsPurged(Boolean(completed.assets_purged));
       setDisplayProgress(100);
+      upsertCachedPassState(passCode, { task_id: null });
       loadPass(passCode);
     },
     onFail: () => {
       // 失败后后端已自动释放兑换码，刷新状态以便用户重试
+      upsertCachedPassState(passCode, { task_id: null });
       loadPass(passCode);
     },
   });
@@ -272,6 +377,11 @@ export default function MusicApp() {
       if (!res.ok) {
         throw new Error(data.detail || '提交音乐生成任务失败');
       }
+      upsertCachedPassState(passCode, {
+        task_id: data.task_id,
+        prompt: prompt.trim(),
+        instrumental,
+      });
       setActiveTaskId(data.task_id);
       setPassInfo((prev) => (prev ? { ...prev, status: 'in_use', task_id: data.task_id } : prev));
     } catch (err) {

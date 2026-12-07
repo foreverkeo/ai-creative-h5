@@ -253,23 +253,27 @@ def create_music_task(
     title = (payload.title or "").strip() or payload.prompt.strip()[:16] or "AI 原创歌曲"
     sub_type = "instrumental" if payload.instrumental else "vocal"
 
-    task = create_task(
-        task_id=task_id,
-        task_type="music",
-        input_payload={
-            "title": title,
-            "mode": "simple",
-            "prompt": payload.prompt.strip(),
-            "instrumental": payload.instrumental,
-            "audio_format": "mp3",
-            "sub_type": sub_type,
-        },
-        stage_label="正在解析创作灵感...",
-        sub_type=sub_type,
-        redeem_code=norm_code,
-    )
+    try:
+        task = create_task(
+            task_id=task_id,
+            task_type="music",
+            input_payload={
+                "title": title,
+                "mode": "simple",
+                "prompt": payload.prompt.strip(),
+                "instrumental": payload.instrumental,
+                "audio_format": "mp3",
+                "sub_type": sub_type,
+            },
+            stage_label="正在解析创作灵感...",
+            sub_type=sub_type,
+            redeem_code=norm_code,
+        )
 
-    background_tasks.add_task(_run_music_pipeline, task_id, payload, title, norm_code)
+        background_tasks.add_task(_run_music_pipeline, task_id, payload, title, norm_code)
+    except Exception:
+        release_music_pass(norm_code, task_id)
+        raise
 
     return {
         "task_id": task["task_id"],

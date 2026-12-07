@@ -134,6 +134,97 @@ class TestMusicPassAndCleanup(unittest.TestCase):
                 self.assertTrue(old_task["assets_purged"])
                 self.assertFalse(new_task["assets_purged"])
 
+    def test_recover_stale_music_passes_on_restart_and_timeout(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            db_file = Path(td) / "test.db"
+            with patch.object(database, "DB_PATH", db_file):
+                database.init_db()
+                codes = database.create_redeem_codes(app_type="music", units=1, count=3)
+                c_stuck, c_done, c_fresh = [c["code"] for c in codes]
+
+                # 1. 卡在 queued 的任务
+                database.acquire_music_pass(c_stuck, "mus_stuck")
+                database.create_task("mus_stuck", "music", {"prompt": "卡住测试"}, redeem_code=c_stuck)
+
+                # 2. 任务已 succeeded 但兑换码仍停留在 in_use（进程在最后一步崩溃）
+                database.acquire_music_pass(c_done, "mus_done")
+                database.create_task("mus_done", "music", {"prompt": "已完成测试"}, redeem_code=c_done)
+                database.update_task(
+                    "mus_done",
+                    status="succeeded",
+                    progress=100,
+                    result={"title": "完成曲", "preview_url": "/api/v1/files/outputs/mus_done/song.mp3"},
+                )
+
+                # 3. 刚提交的活跃任务（不应被 max_age_minutes=15 的看门狗误伤）
+                database.acquire_music_pass(c_fresh, "mus_fresh")
+                database.create_task("mus_fresh", "music", {"prompt": "正常生成中"}, redeem_code=c_fresh)
+
+                # 先测试看门狗（max_age_minutes=15）：仅 c_done 应被补齐为 used，c_stuck/c_fresh 都还年轻不应误释放
+                wd_res = database.recover_stale_music_passes(max_age_minutes=15)
+                self.assertEqual(wd_res["reconciled_used"], 1)
+                self.assertEqual(wd_res["released_unused"], 0)
+                self.assertEqual(database.get_music_pass(c_done)["status"], "used")  # type: ignore[index]
+                self.assertEqual(database.get_music_pass(c_fresh)["status"], "in_use")  # type: ignore[index]
+
+                # 将 mus_stuck 伪造为 20 分钟前，再次跑看门狗应释放 c_stuck 但保留 c_fresh
+                old_ts = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+                with sqlite3.connect(db_file) as conn:
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (old_ts, "mus_stuck"))
+                    conn.commit()
+                wd_res2 = database.recover_stale_music_passes(max_age_minutes=15)
+                self.assertEqual(wd_res2["released_unused"], 1)
+                self.assertEqual(database.get_music_pass(c_stuck)["status"], "unused")  # type: ignore[index]
+                self.assertEqual(database.get_task("mus_stuck")["status"], "failed")  # type: ignore[index]
+                self.assertEqual(database.get_music_pass(c_fresh)["status"], "in_use")  # type: ignore[index]
+
+                # 模拟重启全量恢复（max_age_minutes=None）：连同 c_fresh 一并释放
+                boot_res = database.recover_stale_music_passes(max_age_minutes=None)
+                self.assertEqual(boot_res["released_unused"], 1)
+                self.assertEqual(database.get_music_pass(c_fresh)["status"], "unused")  # type: ignore[index]
+                self.assertEqual(database.get_task("mus_fresh")["status"], "failed")  # type: ignore[index]
+
+    def test_force_release_music_pass_and_export_ledger(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            db_file = Path(td) / "test.db"
+            with patch.object(database, "DB_PATH", db_file):
+                database.init_db()
+                codes = database.create_redeem_codes(
+                    app_type="music", units=1, count=2, batch_note="批次A"
+                )
+                c1, c2 = codes[0]["code"], codes[1]["code"]
+
+                # 未使用状态不能手动释放
+                self.assertFalse(database.force_release_music_pass(c1))
+
+                database.acquire_music_pass(c1, "mus_rel_1")
+                database.create_task("mus_rel_1", "music", {"prompt": "释放测试"}, redeem_code=c1)
+                self.assertTrue(database.force_release_music_pass(c1))
+                self.assertEqual(database.get_music_pass(c1)["status"], "unused")  # type: ignore[index]
+                self.assertEqual(database.get_task("mus_rel_1")["status"], "failed")  # type: ignore[index]
+
+                # 让 c2 走完一次核销，校验全量台账导出
+                database.acquire_music_pass(c2, "mus_exp_2")
+                database.create_task("mus_exp_2", "music", {"title": "夜航船", "prompt": "夜航"}, redeem_code=c2)
+                database.update_task(
+                    "mus_exp_2",
+                    status="succeeded",
+                    progress=100,
+                    result={"title": "夜航船", "preview_url": "/api/v1/files/outputs/mus_exp_2/song.mp3"},
+                )
+                database.complete_music_pass(c2, "mus_exp_2")
+
+                ledger_all = database.export_redeem_codes_ledger(app_type="music", batch_note="批次A")
+                self.assertEqual(len(ledger_all), 2)
+                used_rows = [r for r in ledger_all if r["code"] == c2]
+                self.assertEqual(len(used_rows), 1)
+                self.assertEqual(used_rows[0]["status"], "used")
+                self.assertEqual(used_rows[0]["task_title"], "夜航船")
+                self.assertEqual(used_rows[0]["preview_url"], "/api/v1/files/outputs/mus_exp_2/song.mp3")
+
+                only_unused = database.export_redeem_codes_ledger(app_type="music", status="unused")
+                self.assertEqual([r["code"] for r in only_unused], [c1])
+
     def test_no_model_names_in_user_facing_strings(self) -> None:
         # Check user-facing progress / error strings in music pipeline & providers
         for path in (

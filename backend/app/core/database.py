@@ -1030,6 +1030,156 @@ def release_music_pass(raw_code: str, task_id: str) -> None:
         conn.commit()
 
 
+def _parse_iso_utc(raw_ts: Optional[str]) -> Optional[datetime]:
+    if not raw_ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw_ts))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+def recover_stale_music_passes(max_age_minutes: Optional[int] = None) -> dict[str, int]:
+    """
+    恢复卡在 in_use 中间态的音乐兑换码：
+    - max_age_minutes is None：用于服务启动时清理上次进程异常退出留下的孤立 in_use 状态；
+    - max_age_minutes 不为空：用于运行期看门狗清理超时未更新的卡死任务。
+    若关联任务已实际成功（succeeded），则补齐兑换码为 used，避免重复发放；
+    否则将未结束的任务标为 failed，并把兑换码退回 unused。
+    """
+    now = _now_iso()
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+        if max_age_minutes is not None
+        else None
+    )
+    released_unused = 0
+    reconciled_used = 0
+
+    conn = _get_conn(manual_tx=True)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        in_use_rows = conn.execute(
+            "SELECT * FROM redeem_codes WHERE app_type = 'music' AND status = 'in_use'"
+        ).fetchall()
+
+        for row in in_use_rows:
+            code = row["code"]
+            task_id = row["task_id"] if "task_id" in row.keys() else None
+            task_row = (
+                conn.execute(
+                    "SELECT id, status, updated_at FROM tasks WHERE id = ?",
+                    (task_id,),
+                ).fetchone()
+                if task_id
+                else None
+            )
+
+            if task_row and task_row["status"] == "succeeded":
+                conn.execute(
+                    """
+                    UPDATE redeem_codes
+                    SET status = 'used', used_by = 'pass', used_at = COALESCE(used_at, ?)
+                    WHERE code = ? AND status = 'in_use'
+                    """,
+                    (now, code),
+                )
+                reconciled_used += 1
+                continue
+
+            if cutoff is not None:
+                ref_ts = _parse_iso_utc(task_row["updated_at"] if task_row else None) or _parse_iso_utc(
+                    row["used_at"]
+                )
+                if ref_ts is not None and ref_ts > cutoff:
+                    continue
+
+            err_msg = (
+                "服务重启导致生成中断，已自动退回兑换码，请重新发起创作"
+                if max_age_minutes is None
+                else f"生成任务超过 {max_age_minutes} 分钟未响应，已自动退回兑换码，请重试"
+            )
+            if task_row and task_row["status"] not in ("succeeded", "failed"):
+                conn.execute(
+                    """
+                    UPDATE tasks
+                    SET status = 'failed', stage_label = '生成中断（已退回兑换码）', error = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (err_msg, now, task_id),
+                )
+
+            cur = conn.execute(
+                """
+                UPDATE redeem_codes
+                SET status = 'unused', task_id = NULL, used_at = NULL
+                WHERE code = ? AND status = 'in_use'
+                """,
+                (code,),
+            )
+            if cur.rowcount == 1:
+                released_unused += 1
+
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+    return {"released_unused": released_unused, "reconciled_used": reconciled_used}
+
+
+def force_release_music_pass(raw_code: str) -> bool:
+    """管理员手动将卡在 in_use 状态的音乐兑换码释放回 unused。"""
+    code = raw_code.strip().upper()
+    if not code:
+        return False
+
+    now = _now_iso()
+    conn = _get_conn(manual_tx=True)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM redeem_codes WHERE code = ? AND app_type = 'music' AND status = 'in_use'",
+            (code,),
+        ).fetchone()
+        if not row:
+            conn.execute("ROLLBACK")
+            return False
+
+        task_id = row["task_id"] if "task_id" in row.keys() else None
+        if task_id:
+            conn.execute(
+                """
+                UPDATE tasks
+                SET status = 'failed', stage_label = '管理员释放（已退回兑换码）',
+                    error = '管理员手动释放卡滞任务，兑换码已退回', updated_at = ?
+                WHERE id = ? AND status NOT IN ('succeeded', 'failed')
+                """,
+                (now, task_id),
+            )
+
+        cur = conn.execute(
+            """
+            UPDATE redeem_codes
+            SET status = 'unused', task_id = NULL, used_at = NULL
+            WHERE code = ? AND status = 'in_use'
+            """,
+            (code,),
+        )
+        conn.execute("COMMIT")
+        return cur.rowcount == 1
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
+
+
 def redeem_code_for_user(
     user_id: str,
     raw_code: str,
@@ -1169,6 +1319,99 @@ def revoke_redeem_code(code: str) -> bool:
         )
         conn.commit()
     return cur.rowcount == 1
+
+
+def export_redeem_codes_ledger(
+    app_type: Optional[str] = None,
+    status: Optional[str] = None,
+    batch_note: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """全量导出兑换码状态台账（无条数上限，附带关联作品及过期状态）。"""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if app_type:
+        clauses.append("r.app_type = ?")
+        params.append(app_type)
+    if status and status != "expired":
+        clauses.append("r.status = ?")
+        params.append(status)
+    elif status == "expired":
+        clauses.append("r.status = 'unused'")
+    if batch_note and batch_note.strip():
+        clauses.append("r.batch_note LIKE ?")
+        params.append(f"%{batch_note.strip()}%")
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    with _get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT r.*, u.username AS used_by_username,
+                   t.status AS task_status, t.input_json AS task_input_json,
+                   t.result_json AS task_result_json, t.assets_purged AS task_assets_purged
+            FROM redeem_codes r
+            LEFT JOIN users u ON r.used_by = u.id
+            LEFT JOIN tasks t ON r.task_id = t.id
+            {where}
+            ORDER BY r.created_at DESC
+            """,
+            params,
+        ).fetchall()
+
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        keys = set(r.keys())
+        expired = _is_code_expired(r) if r["status"] == "unused" else False
+        effective_status = "expired" if expired else r["status"]
+        if status and effective_status != status:
+            continue
+
+        expires_at = r["expires_at"] if "expires_at" in keys else None
+        if not expires_at and r["created_at"]:
+            try:
+                expires_at = (
+                    datetime.fromisoformat(str(r["created_at"])) + timedelta(days=365)
+                ).isoformat()
+            except ValueError:
+                expires_at = None
+
+        task_title = ""
+        preview_url = ""
+        if "task_result_json" in keys and r["task_result_json"]:
+            try:
+                res_obj = json.loads(r["task_result_json"])
+                if isinstance(res_obj, dict):
+                    task_title = str(res_obj.get("title") or "")
+                    preview_url = str(res_obj.get("preview_url") or "")
+            except Exception:
+                pass
+        if not task_title and "task_input_json" in keys and r["task_input_json"]:
+            try:
+                inp_obj = json.loads(r["task_input_json"])
+                if isinstance(inp_obj, dict):
+                    task_title = str(inp_obj.get("title") or inp_obj.get("prompt") or "")[:40]
+            except Exception:
+                pass
+
+        items.append(
+            {
+                "code": r["code"],
+                "app_type": r["app_type"],
+                "units": micro_to_units(int(r["units_micro"])),
+                "status": effective_status,
+                "batch_note": r["batch_note"],
+                "created_at": r["created_at"],
+                "expires_at": expires_at,
+                "used_at": r["used_at"],
+                "used_by": r["used_by"],
+                "used_by_username": r["used_by_username"],
+                "task_id": r["task_id"] if "task_id" in keys else None,
+                "task_status": r["task_status"] if "task_status" in keys else None,
+                "task_title": task_title,
+                "preview_url": preview_url,
+                "assets_purged": bool(r["task_assets_purged"]) if "task_assets_purged" in keys else False,
+            }
+        )
+    return items
 
 
 # ==================== 任务管理与数据清理 ====================

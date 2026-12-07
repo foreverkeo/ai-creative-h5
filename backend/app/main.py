@@ -13,7 +13,11 @@ from app.api.music import router as music_router
 from app.api.platform import router as platform_router
 from app.api.tasks import router as tasks_router
 from app.core.config import settings
-from app.core.database import cleanup_expired_music_assets, init_db
+from app.core.database import (
+    cleanup_expired_music_assets,
+    init_db,
+    recover_stale_music_passes,
+)
 
 STORAGE_ROOT = (Path(__file__).resolve().parents[1] / "storage").resolve()
 
@@ -28,22 +32,49 @@ async def _music_retention_loop() -> None:
             pass
 
 
+async def _stale_music_pass_watchdog() -> None:
+    """每 5 分钟巡检一次卡在 in_use 超过 15 分钟的异常任务并自动回滚兑换码。"""
+    while True:
+        await asyncio.sleep(300)
+        try:
+            res = recover_stale_music_passes(max_age_minutes=15)
+            if res["released_unused"] or res["reconciled_used"]:
+                print(
+                    f"[music-watchdog] released={res['released_unused']} reconciled={res['reconciled_used']}",
+                    flush=True,
+                )
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    try:
+        rec = recover_stale_music_passes(max_age_minutes=None)
+        if rec["released_unused"] or rec["reconciled_used"]:
+            print(
+                f"[music-startup-recovery] released={rec['released_unused']} reconciled={rec['reconciled_used']}",
+                flush=True,
+            )
+    except Exception:
+        pass
     try:
         cleanup_expired_music_assets(STORAGE_ROOT, settings.music_asset_retention_days)
     except Exception:
         pass
     cleanup_task = asyncio.create_task(_music_retention_loop())
+    watchdog_task = asyncio.create_task(_stale_music_pass_watchdog())
     try:
         yield
     finally:
-        cleanup_task.cancel()
-        try:
-            await cleanup_task
-        except asyncio.CancelledError:
-            pass
+        for bg_task in (cleanup_task, watchdog_task):
+            bg_task.cancel()
+        for bg_task in (cleanup_task, watchdog_task):
+            try:
+                await bg_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(

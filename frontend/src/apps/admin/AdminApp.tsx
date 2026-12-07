@@ -90,6 +90,9 @@ export default function AdminApp() {
   const [codeCount, setCodeCount] = useState('5');
   const [codeNote, setCodeNote] = useState('');
   const [latestGenerated, setLatestGenerated] = useState<RedeemCodeRecord[]>([]);
+  const [codeFilterApp, setCodeFilterApp] = useState<string>('');
+  const [codeFilterStatus, setCodeFilterStatus] = useState<string>('');
+  const [exportingCodes, setExportingCodes] = useState(false);
 
   // 作品与数据管理
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
@@ -128,12 +131,16 @@ export default function AdminApp() {
   }, [userQuery]);
 
   const fetchCodes = useCallback(async () => {
-    const res = await apiFetch('/api/v1/admin/redeem-codes?limit=150');
+    const params = new URLSearchParams();
+    if (codeFilterApp) params.set('app_type', codeFilterApp);
+    if (codeFilterStatus) params.set('status', codeFilterStatus);
+    params.set('limit', '200');
+    const res = await apiFetch(`/api/v1/admin/redeem-codes?${params.toString()}`);
     if (res.ok) {
       const data = await res.json();
       setCodes(data.items || []);
     }
-  }, []);
+  }, [codeFilterApp, codeFilterStatus]);
 
   const fetchTasks = useCallback(async () => {
     const params = new URLSearchParams();
@@ -348,6 +355,45 @@ export default function AdminApp() {
     if (res.ok) {
       notify('ok', `已作废兑换码 ${code}`);
       fetchCodes();
+    }
+  };
+
+  const handleReleaseCode = async (code: string) => {
+    if (!window.confirm(`确认将卡滞的兑换码 ${code} 释放回「未使用」状态？`)) return;
+    const res = await apiFetch(`/api/v1/admin/redeem-codes/${code}/release`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      notify('err', data.detail || '释放失败');
+      return;
+    }
+    notify('ok', `已释放兑换码 ${code} 回未使用状态`);
+    fetchCodes();
+  };
+
+  const handleExportAllCodesCsv = async () => {
+    setExportingCodes(true);
+    try {
+      const params = new URLSearchParams();
+      if (codeFilterApp) params.set('app_type', codeFilterApp);
+      if (codeFilterStatus) params.set('status', codeFilterStatus);
+      const qs = params.toString();
+      const res = await apiFetch(`/api/v1/admin/redeem-codes/export${qs ? `?${qs}` : ''}`);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || '导出台账失败');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `redeem-codes-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify('ok', '已导出全量兑换码台账 CSV');
+    } catch (err) {
+      notify('err', err instanceof Error ? err.message : '导出台账失败');
+    } finally {
+      setExportingCodes(false);
     }
   };
 
@@ -1057,6 +1103,47 @@ export default function AdminApp() {
               </div>
             )}
 
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={codeFilterApp}
+                  onChange={(e) => setCodeFilterApp(e.target.value)}
+                  className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200"
+                >
+                  <option value="">全部应用</option>
+                  <option value="music">AI 音乐</option>
+                  <option value="3d">3D 模型</option>
+                </select>
+                <select
+                  value={codeFilterStatus}
+                  onChange={(e) => setCodeFilterStatus(e.target.value)}
+                  className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200"
+                >
+                  <option value="">全部状态</option>
+                  <option value="unused">未使用</option>
+                  <option value="in_use">生成中</option>
+                  <option value="used">已核销</option>
+                  <option value="revoked">已作废</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={fetchCodes}
+                  className="px-3 py-2 rounded-xl bg-slate-800 text-xs text-slate-200 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> 刷新
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={exportingCodes}
+                onClick={handleExportAllCodesCsv}
+                className="px-3.5 py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 hover:bg-emerald-500/30 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingCodes ? '导出中...' : '导出全量台账 CSV'}
+              </button>
+            </div>
+
             <div className="overflow-x-auto rounded-2xl bg-slate-900 border border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-800/70 text-slate-400">
@@ -1112,6 +1199,15 @@ export default function AdminApp() {
                               className="text-rose-300 hover:underline inline-flex items-center gap-1"
                             >
                               <Ban className="w-3 h-3" /> 作废
+                            </button>
+                          )}
+                          {c.status === 'in_use' && c.app_type === 'music' && (
+                            <button
+                              type="button"
+                              onClick={() => handleReleaseCode(c.code)}
+                              className="text-amber-300 hover:underline inline-flex items-center gap-1"
+                            >
+                              <RefreshCw className="w-3 h-3" /> 释放回未使用
                             </button>
                           )}
                         </div>
