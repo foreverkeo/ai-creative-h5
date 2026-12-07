@@ -815,7 +815,7 @@ export default function MusicApp() {
                     />
                   </div>
                   <p className="text-[10px] text-slate-400">
-                    完整歌曲需要编曲与人声合成，大约需要 1 分钟左右，请保持页面开启
+                    完整歌曲在云端编曲与人声合成（约 1 分钟），刷新或关闭页面不会中断，稍后重新打开本链接即可查看与下载
                   </p>
                 </div>
               )}
