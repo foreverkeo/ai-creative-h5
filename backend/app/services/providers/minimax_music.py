@@ -4,6 +4,7 @@ from typing import Callable, Optional, Tuple
 import httpx
 
 from app.core.config import settings
+from app.services.lyrics_prep import MANDARIN_VOCAL_HINTS, contains_chinese
 
 
 def generate_with_minimax_music(
@@ -32,9 +33,19 @@ def generate_with_minimax_music(
         "Content-Type": "application/json",
     }
 
+    final_prompt = prompt.strip()
+    if (
+        not instrumental
+        and (contains_chinese(final_prompt) or contains_chinese(lyrics))
+        and MANDARIN_VOCAL_HINTS.lower() not in final_prompt.lower()
+    ):
+        final_prompt = (
+            f"{MANDARIN_VOCAL_HINTS}, {final_prompt}" if final_prompt else MANDARIN_VOCAL_HINTS
+        )
+
     payload: dict = {
         "model": settings.minimax_music_model,
-        "prompt": prompt,
+        "prompt": final_prompt,
         "output_format": "url",
         "audio_setting": {
             "sample_rate": 44100,

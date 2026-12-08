@@ -38,6 +38,26 @@ EMOJI_PATTERN = re.compile(
     flags=re.UNICODE,
 )
 
+MANDARIN_VOCAL_HINTS = (
+    "Mandarin Chinese vocals, native Mandarin pronunciation, crisp enunciation, clear diction"
+)
+CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+
+
+def contains_chinese(text: str) -> bool:
+    """判断文本中是否包含中文汉字。"""
+    return bool(text and CJK_CHAR_RE.search(text))
+
+
+def inject_mandarin_vocal_hints(prompt: str, *, instrumental: bool = False) -> str:
+    """当输入提示词包含中文且非纯器乐模式时，自动在头部注入标准国语人声发音提示。"""
+    cleaned = (prompt or "").strip()
+    if instrumental or not cleaned or not contains_chinese(cleaned):
+        return cleaned
+    if MANDARIN_VOCAL_HINTS.lower() in cleaned.lower():
+        return cleaned
+    return f"{MANDARIN_VOCAL_HINTS}. {cleaned}"
+
 
 def _normalize_chinese_numbers(text: str) -> str:
     """将常见阿拉伯数字和百分比转为更适合中文演唱的汉字读法"""

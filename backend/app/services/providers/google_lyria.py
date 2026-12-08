@@ -5,6 +5,11 @@ from typing import Any, Callable, Optional, Tuple
 import httpx
 
 from app.core.config import settings
+from app.services.lyrics_prep import (
+    MANDARIN_VOCAL_HINTS,
+    contains_chinese,
+    inject_mandarin_vocal_hints,
+)
 
 
 def _extract_audio_and_text(payload: Any) -> Tuple[Optional[str], str, list[str]]:
@@ -57,6 +62,37 @@ def _extract_audio_and_text(payload: Any) -> Tuple[Optional[str], str, list[str]
     return audio_b64, mime_type, texts
 
 
+def build_lyria_input(
+    *,
+    mode: str,
+    prompt: str,
+    style_tags: str,
+    lyrics: str,
+    instrumental: bool,
+) -> str:
+    """构造传给音乐生成模型的输入指令；中文人声模式自动前置标准国语发音提示。"""
+    if mode == "simple":
+        base_prompt = prompt.strip() or "一首温暖治愈的轻流行歌曲"
+        if instrumental:
+            return f"{base_prompt}\n\nInstrumental track only, no vocals."
+        enhanced_prompt = inject_mandarin_vocal_hints(base_prompt, instrumental=False)
+        return (
+            f"{enhanced_prompt}\n\n"
+            "Create a complete full-length song (around 3 to 3.5 minutes) with clear lead vocals and complete lyrics matching the language of the prompt. "
+            "Include structured verse, chorus, and bridge sections with sung lyrics (not instrumental-only)."
+        )
+
+    style_part = style_tags.strip() or "pop, melodic"
+    if instrumental:
+        return f"Style: {style_part}\n\nInstrumental track only, no vocals."
+
+    if (contains_chinese(prompt) or contains_chinese(lyrics)) and (
+        MANDARIN_VOCAL_HINTS.lower() not in style_part.lower()
+    ):
+        style_part = f"{MANDARIN_VOCAL_HINTS}, {style_part}"
+    return f"Style: {style_part}\n\nLyrics:\n{lyrics.strip()}"
+
+
 def generate_with_google_lyria(
     *,
     mode: str,
@@ -83,23 +119,13 @@ def generate_with_google_lyria(
     if on_progress:
         on_progress(35, "正在构思旋律与歌词编排...")
 
-    # 按最佳实践构造输入：灵感模式直传自然语言，非纯器乐模式显式要求完整人声演唱与歌词
-    if mode == "simple":
-        base_prompt = prompt.strip() or "一首温暖治愈的轻流行歌曲"
-        if instrumental:
-            full_input = f"{base_prompt}\n\nInstrumental track only, no vocals."
-        else:
-            full_input = (
-                f"{base_prompt}\n\n"
-                "Create a complete full-length song (around 3 to 3.5 minutes) with clear lead vocals and complete lyrics matching the language of the prompt. "
-                "Include structured verse, chorus, and bridge sections with sung lyrics (not instrumental-only)."
-            )
-    else:
-        style_part = style_tags.strip() or "pop, melodic"
-        if instrumental:
-            full_input = f"Style: {style_part}\n\nInstrumental track only, no vocals."
-        else:
-            full_input = f"Style: {style_part}\n\nLyrics:\n{lyrics.strip()}"
+    full_input = build_lyria_input(
+        mode=mode,
+        prompt=prompt,
+        style_tags=style_tags,
+        lyrics=lyrics,
+        instrumental=instrumental,
+    )
 
     url = f"{settings.gemini_api_base_url.rstrip('/')}/v1beta/interactions"
     headers = {

@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.api import music as music_api
 from app.core import database
+from app.services import lyrics_prep
 from app.services.providers import google_lyria, minimax_music
 
 
@@ -224,6 +225,46 @@ class TestMusicPassAndCleanup(unittest.TestCase):
 
                 only_unused = database.export_redeem_codes_ledger(app_type="music", status="unused")
                 self.assertEqual([r["code"] for r in only_unused], [c1])
+
+    def test_mandarin_vocal_hints_injection(self) -> None:
+        hint = lyrics_prep.MANDARIN_VOCAL_HINTS
+
+        # 中文人声提示词自动注入头部指令
+        zh_input = google_lyria.build_lyria_input(
+            mode="simple",
+            prompt="雨夜咖啡馆的慵懒爵士抒情歌",
+            style_tags="",
+            lyrics="",
+            instrumental=False,
+        )
+        self.assertTrue(zh_input.startswith(hint))
+        self.assertIn("雨夜咖啡馆的慵懒爵士抒情歌", zh_input)
+
+        # 纯英文提示词不注入国语指令
+        en_input = google_lyria.build_lyria_input(
+            mode="simple",
+            prompt="Upbeat synthwave night drive track",
+            style_tags="",
+            lyrics="",
+            instrumental=False,
+        )
+        self.assertNotIn("Mandarin Chinese vocals", en_input)
+
+        # 纯器乐模式不注入人声指令
+        inst_input = google_lyria.build_lyria_input(
+            mode="simple",
+            prompt="雨夜咖啡馆的慵懒爵士纯音乐",
+            style_tags="",
+            lyrics="",
+            instrumental=True,
+        )
+        self.assertNotIn("Mandarin Chinese vocals", inst_input)
+        self.assertIn("Instrumental track only, no vocals.", inst_input)
+
+        # 幂等去重：已包含提示词时不重复拼接
+        already = f"{hint}. 雨夜咖啡馆的慵懒爵士抒情歌"
+        deduped = lyrics_prep.inject_mandarin_vocal_hints(already, instrumental=False)
+        self.assertEqual(deduped.count(hint), 1)
 
     def test_no_model_names_in_user_facing_strings(self) -> None:
         # Check user-facing progress / error strings in music pipeline & providers
