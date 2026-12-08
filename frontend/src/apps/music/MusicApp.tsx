@@ -30,6 +30,10 @@ const QUICK_PROMPTS = [
   '晨光书房伴读的轻柔钢琴 Lo-Fi',
   '史诗感星际航行的交响电影配乐',
   '周末市集漫步的轻快甜美原声流行',
+  'Midnight city drive, dreamy 80s synthwave pop with warm female vocals',
+  'Cozy rainy morning acoustic indie folk ballad, soft fingerpicked guitar',
+  'Upbeat summer rooftop disco-funk pop groove, catchy chorus',
+  'Emotional cinematic pop-rock anthem with soaring electric guitar and strings',
 ];
 
 const DEFAULT_PROMPT = '雨夜咖啡馆的慵懒爵士抒情歌';
